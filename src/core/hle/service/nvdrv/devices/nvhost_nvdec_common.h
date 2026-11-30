@@ -124,6 +124,21 @@ protected:
 
     Tegra::Host1x::Host1x& host1x;
     u32 channel_syncpoint;
+
+public:
+    void SaveStateFields(std::array<u32, 4>& fields, bool write_back) override {
+        if (write_back) {
+            channel_syncpoint = fields[0];
+            nvmap_fd = static_cast<s32>(fields[1]);
+            submit_timeout = fields[2];
+        } else {
+            fields[0] = channel_syncpoint;
+            fields[1] = static_cast<u32>(static_cast<s32>(nvmap_fd));
+            fields[2] = submit_timeout;
+        }
+    }
+
+protected:
     s32_le nvmap_fd{};
     u32_le submit_timeout{};
     NvCore::Container& core;

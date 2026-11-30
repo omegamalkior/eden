@@ -58,6 +58,11 @@
 #define QT_NO_OPENGL
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QFile>
+#include <QStringList>
+#include <QThread>
 #include <QStyleHints>
 #endif
 
@@ -125,6 +130,8 @@ static FileSys::VirtualFile VfsDirectoryCreateFileWrapper(const FileSys::Virtual
 
 // Core //
 #include "core/frontend/applets/general.h"
+#include "core/hle/kernel/k_save_state.h"
+#include "core/savestate_hooks.h"
 #include "core/frontend/applets/mii_edit.h"
 #include "core/frontend/applets/software_keyboard.h"
 
@@ -147,6 +154,7 @@ static FileSys::VirtualFile VfsDirectoryCreateFileWrapper(const FileSys::Virtual
 #include "hid_core/frontend/emulated_controller.h"
 #include "hid_core/hid_core.h"
 #include "input_common/drivers/virtual_amiibo.h"
+#include "input_common/drivers/virtual_gamepad.h"
 
 // Video Core //
 #include "video_core/gpu.h"
@@ -411,6 +419,114 @@ inline static bool isDarkMode() {
 #endif // QT_VERSION
 }
 #endif // _WIN32
+
+#include <cstdint>
+#include <cstdio>
+#include <cwchar>
+#include <string>
+
+#ifdef _WIN32
+// Save-state diagnostics: if the emulator crashes, note where (as offsets into eden.exe) in
+// savestate_crash.txt next to the executable.
+static wchar_t g_ss_crash_path[1024];
+static LONG WINAPI SaveStateCrashFilter(EXCEPTION_POINTERS* info) {
+    static volatile LONG entered = 0;
+    if (info == nullptr || info->ExceptionRecord == nullptr ||
+        info->ExceptionRecord->ExceptionCode != 0xC0000005UL) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    const auto base = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+    const std::uintptr_t image_size = nt->OptionalHeader.SizeOfImage;
+    const auto fault = reinterpret_cast<std::uintptr_t>(info->ExceptionRecord->ExceptionAddress);
+    // Only faults inside the emulator's own code (not recompiled game code), first few only.
+    if (fault < base || fault >= base + image_size || InterlockedIncrement(&entered) > 4) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    char text[8192];
+    int len = std::snprintf(text, sizeof(text), "code %08lx at %p (eden.exe+%llx) thread %lu\r\n",
+                            info->ExceptionRecord->ExceptionCode,
+                            info->ExceptionRecord->ExceptionAddress,
+                            static_cast<unsigned long long>(
+                                reinterpret_cast<std::uintptr_t>(
+                                    info->ExceptionRecord->ExceptionAddress) -
+                                base),
+                            GetCurrentThreadId());
+    if (info->ExceptionRecord->NumberParameters >= 2) {
+        len += std::snprintf(text + len, sizeof(text) - len, "access %llu address %llx\r\n",
+                             static_cast<unsigned long long>(
+                                 info->ExceptionRecord->ExceptionInformation[0]),
+                             static_cast<unsigned long long>(
+                                 info->ExceptionRecord->ExceptionInformation[1]));
+    }
+#if defined(_M_X64) || defined(__x86_64__)
+    if (info->ContextRecord != nullptr) {
+        const std::uintptr_t rsp = static_cast<std::uintptr_t>(info->ContextRecord->Rsp);
+        len += std::snprintf(text + len, sizeof(text) - len, "stack:");
+        for (int n = 0; n < 600 && len < static_cast<int>(sizeof(text)) - 40; ++n) {
+            std::uintptr_t value = 0;
+            SIZE_T got = 0;
+            if (!ReadProcessMemory(GetCurrentProcess(),
+                                   reinterpret_cast<const void*>(rsp + n * sizeof(value)),
+                                   &value, sizeof(value), &got) ||
+                got != sizeof(value)) {
+                break;
+            }
+            if (value >= base && value < base + image_size) {
+                len += std::snprintf(text + len, sizeof(text) - len, " +%llx",
+                                     static_cast<unsigned long long>(value - base));
+            }
+        }
+        len += std::snprintf(text + len, sizeof(text) - len, "\r\n");
+    }
+#endif
+    const HANDLE file = CreateFileW(g_ss_crash_path, FILE_APPEND_DATA, FILE_SHARE_READ, nullptr,
+                                    OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file != INVALID_HANDLE_VALUE) {
+        DWORD written = 0;
+        WriteFile(file, text, static_cast<DWORD>(len), &written, nullptr);
+        CloseHandle(file);
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+#endif
+
+// Save-state self-test: frame-rate figures gathered between "fps start" and "fps <label>".
+struct SaveStatePerf {
+    bool active{};
+    double fps_sum{};
+    double speed_sum{};
+    double frametime_sum{};
+    double fps_min{1.0e9};
+    int samples{};
+};
+static SaveStatePerf g_ss_perf;
+
+template <typename LogFn>
+static void SaveStateSelfTestFps(const QString& argument, LogFn&& log_line) {
+    if (argument == QStringLiteral("start")) {
+        g_ss_perf = SaveStatePerf{};
+        g_ss_perf.active = true;
+        log_line(QStringLiteral("fps start"));
+        return;
+    }
+    const int n = g_ss_perf.samples;
+    if (n == 0) {
+        log_line(QStringLiteral("fps %1: no samples").arg(argument));
+    } else {
+        log_line(QStringLiteral("fps %1: avg %2 fps (lowest %3), speed %4%, frame time %5 ms, "
+                                "%6 samples")
+                     .arg(argument)
+                     .arg(g_ss_perf.fps_sum / n, 0, 'f', 1)
+                     .arg(g_ss_perf.fps_min, 0, 'f', 1)
+                     .arg(g_ss_perf.speed_sum / n * 100.0, 0, 'f', 0)
+                     .arg(g_ss_perf.frametime_sum / n * 1000.0, 0, 'f', 2)
+                     .arg(n));
+    }
+    g_ss_perf = SaveStatePerf{};
+    g_ss_perf.active = true;
+}
 
 MainWindow::MainWindow(bool has_broken_vulkan)
     : ui{std::make_unique<Ui::MainWindow>()},
@@ -1436,6 +1552,292 @@ void MainWindow::InitializeHotkeys() {
         connect(controller_hotkey, &ControllerShortcut::Activated, this, function,
                 Qt::QueuedConnection);
     };
+
+    // Experimental save states (single in-session slot): F5 saves, F7 loads.
+    {
+        // action: 0 = save, 1 = load, 2 = save to file, 3 = load from file
+        const auto do_state_action = [this](int action) -> QString {
+            const bool load = action == 1 || action == 3;
+            const QString state_dir =
+                QCoreApplication::applicationDirPath() + QStringLiteral("/savestates");
+            QDir().mkpath(state_dir);
+            const std::string state_path =
+                QString(state_dir + QStringLiteral("/slot0.state")).toStdString();
+            if (!emulation_running || !emu_thread) {
+                return QStringLiteral("no game running");
+            }
+            const bool was_running = emu_thread->IsRunning();
+            std::string state_message;
+            bool ok = false;
+            // A state can only be captured or loaded while no game thread is in the middle of a
+            // system call, so let the game run for a moment and try again when it is "busy".
+            for (int attempt = 0; attempt < 300; ++attempt) {
+                if (emu_thread->IsRunning()) {
+                    emu_thread->SetRunning(false);
+                }
+                state_message.clear();
+                const bool last_attempt = attempt == 299;
+                // Cheap check first; the run time between attempts varies so that it does not
+                // stay in step with the game's frame loop.
+                if (!last_attempt &&
+                    Kernel::SaveStateAccess::Busy(*QtCommon::system, state_message)) {
+                    emu_thread->SetRunning(true);
+                    QThread::msleep(static_cast<unsigned long>(2 + (attempt * 7) % 23));
+                    continue;
+                }
+                state_message.clear();
+                if (action == 0) {
+                    ok = Kernel::SaveStateAccess::Save(*QtCommon::system, state_message,
+                                                       !last_attempt);
+                } else if (action == 1) {
+                    ok = Kernel::SaveStateAccess::Load(*QtCommon::system, state_message);
+                } else if (action == 2) {
+                    ok = Kernel::SaveStateAccess::SaveToFile(*QtCommon::system, state_path,
+                                                             state_message);
+                } else {
+                    ok = Kernel::SaveStateAccess::LoadFromFile(*QtCommon::system, state_path,
+                                                               state_message);
+                }
+                if (ok || state_message.rfind("busy:", 0) != 0) {
+                    if (attempt > 0) {
+                        state_message += " (after " + std::to_string(attempt) + " retries)";
+                    }
+                    break;
+                }
+                emu_thread->SetRunning(true);
+                QThread::msleep(8);
+            }
+            if (was_running) {
+                if (!emu_thread->IsRunning()) {
+                    emu_thread->SetRunning(true);
+                }
+            } else if (emu_thread->IsRunning()) {
+                emu_thread->SetRunning(false);
+            }
+            const QString text = QStringLiteral("%1 state%4 %2: %3")
+                                     .arg(load ? QStringLiteral("Load") : QStringLiteral("Save"),
+                                          ok ? QStringLiteral("OK") : QStringLiteral("FAILED"),
+                                          QString::fromStdString(state_message),
+                                          action >= 2 ? QStringLiteral(" (file)") : QString());
+            statusBar()->showMessage(text, 10000);
+            return text;
+        };
+        // F5 also writes the state to a file so it survives closing the emulator.
+        const auto hotkey_save = [do_state_action]() -> QString {
+            QString result = do_state_action(2);
+            if (result.contains(QStringLiteral("FAILED")) &&
+                result.contains(QStringLiteral("busy:"))) {
+                result = do_state_action(0);
+            }
+            return result;
+        };
+        // F7 uses the state held in memory when there is one from this session, otherwise the
+        // state file (also once a file was loaded in this run, as the file path rebuilds the
+        // graphics and audio side as well).
+        const auto hotkey_load = [do_state_action]() -> QString {
+            const bool in_memory = Kernel::SaveStateAccess::SnapshotKind() == 1 &&
+                                   !Core::SaveStateHooks::LoadedFromFile();
+            return do_state_action(in_memory ? 1 : 3);
+        };
+        auto* save_state_shortcut = new QShortcut(QKeySequence(Qt::Key_F5), this);
+        save_state_shortcut->setContext(Qt::ApplicationShortcut);
+        connect(save_state_shortcut, &QShortcut::activated, this, [hotkey_save] { hotkey_save(); });
+        auto* load_state_shortcut = new QShortcut(QKeySequence(Qt::Key_F7), this);
+        load_state_shortcut->setContext(Qt::ApplicationShortcut);
+        connect(load_state_shortcut, &QShortcut::activated, this, [hotkey_load] { hotkey_load(); });
+
+        // Optional self-test script (savestate_test.txt next to the executable), used to test
+        // save states without anyone at the keyboard. The script is consumed on startup.
+        struct StateTestScript {
+            QStringList steps;
+            int index = 0;
+            qint64 wait_until = 0;
+            QString dir;
+        };
+        auto script = std::make_shared<StateTestScript>();
+        script->dir = QCoreApplication::applicationDirPath();
+#ifdef _WIN32
+        {
+            const std::wstring crash_path =
+                QString(script->dir + QStringLiteral("/savestate_crash.txt")).toStdWString();
+            if (crash_path.size() + 1 < std::size(g_ss_crash_path)) {
+                std::wmemcpy(g_ss_crash_path, crash_path.c_str(), crash_path.size() + 1);
+                DeleteFileW(g_ss_crash_path);
+                AddVectoredExceptionHandler(0, SaveStateCrashFilter);
+            }
+        }
+#endif
+        {
+            QFile script_file(script->dir + QStringLiteral("/savestate_test.txt"));
+            if (script_file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                script->steps = QString::fromUtf8(script_file.readAll())
+                                    .split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+                script_file.close();
+                script_file.remove();
+            }
+        }
+        if (!script->steps.isEmpty()) {
+            auto* script_timer = new QTimer(this);
+            connect(script_timer, &QTimer::timeout, this,
+                    [this, script, script_timer, do_state_action, hotkey_save, hotkey_load] {
+                const qint64 now = QDateTime::currentMSecsSinceEpoch();
+                if (now < script->wait_until) {
+                    return;
+                }
+                const auto log_line = [&script](const QString& text) {
+                    QFile result(script->dir + QStringLiteral("/savestate_test_result.txt"));
+                    if (result.open(QIODevice::Append | QIODevice::Text)) {
+                        result.write((QDateTime::currentDateTime().toString(Qt::ISODate) +
+                                      QLatin1Char(' ') + text + QLatin1Char('\n'))
+                                         .toUtf8());
+                    }
+                };
+                if (script->index >= script->steps.size()) {
+                    script_timer->stop();
+                    return;
+                }
+                const QString line = script->steps[script->index].trimmed();
+                const QString command = line.section(QLatin1Char(' '), 0, 0);
+                const QString argument = line.section(QLatin1Char(' '), 1).trimmed();
+                if (command == QStringLiteral("wait_game")) {
+                    if (!(emulation_running && emu_thread && emu_thread->IsRunning())) {
+                        return;
+                    }
+                    log_line(QStringLiteral("game running"));
+                } else if (command == QStringLiteral("wait")) {
+                    script->wait_until = now + static_cast<qint64>(argument.toDouble() * 1000.0);
+                } else if (command == QStringLiteral("save")) {
+                    log_line(do_state_action(0));
+                } else if (command == QStringLiteral("load")) {
+                    log_line(do_state_action(1));
+                } else if (command == QStringLiteral("savefile")) {
+                    log_line(do_state_action(2));
+                } else if (command == QStringLiteral("loadfile")) {
+                    log_line(do_state_action(3));
+                } else if (command == QStringLiteral("threads")) {
+                    if (emulation_running && emu_thread) {
+                        const bool was_running = emu_thread->IsRunning();
+                        if (was_running) {
+                            emu_thread->SetRunning(false);
+                        }
+                        const std::string report =
+                            Kernel::SaveStateAccess::ThreadReport(*QtCommon::system);
+                        if (was_running) {
+                            emu_thread->SetRunning(true);
+                        }
+                        QFile report_file(script->dir + QLatin1Char('/') + argument);
+                        if (report_file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+                            report_file.write(report.data(),
+                                              static_cast<qint64>(report.size()));
+                        }
+                        log_line(QStringLiteral("threads written to %1").arg(argument));
+                    }
+                } else if (command == QStringLiteral("mode")) {
+                    Kernel::SaveStateAccess::SetThreadRebuild(argument ==
+                                                              QStringLiteral("rebuild"));
+                    log_line(QStringLiteral("mode: %1").arg(argument));
+                } else if (command == QStringLiteral("census")) {
+                    if (emulation_running && emu_thread) {
+                        const bool was_running = emu_thread->IsRunning();
+                        if (was_running) {
+                            emu_thread->SetRunning(false);
+                        }
+                        const std::string report =
+                            Kernel::SaveStateAccess::Census(*QtCommon::system);
+                        if (was_running) {
+                            emu_thread->SetRunning(true);
+                        }
+                        QFile report_file(script->dir + QLatin1Char('/') + argument);
+                        if (report_file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+                            report_file.write(report.data(),
+                                              static_cast<qint64>(report.size()));
+                        }
+                        log_line(QStringLiteral("census written to %1 (%2 bytes)")
+                                     .arg(argument)
+                                     .arg(report.size()));
+                    } else {
+                        log_line(QStringLiteral("census skipped: no game running"));
+                    }
+                } else if (command == QStringLiteral("press")) {
+                    // Tap a controller button through the built-in virtual gamepad.
+                    using VB = InputCommon::VirtualGamepad::VirtualButton;
+                    static const std::pair<const char*, VB> names[] = {
+                        {"a", VB::ButtonA},        {"b", VB::ButtonB},
+                        {"x", VB::ButtonX},        {"y", VB::ButtonY},
+                        {"plus", VB::ButtonPlus},  {"minus", VB::ButtonMinus},
+                        {"up", VB::ButtonUp},      {"down", VB::ButtonDown},
+                        {"left", VB::ButtonLeft},  {"right", VB::ButtonRight},
+                        {"l", VB::TriggerL},       {"r", VB::TriggerR},
+                        {"zl", VB::TriggerZL},     {"zr", VB::TriggerZR},
+                    };
+                    bool found = false;
+                    for (const auto& entry : names) {
+                        if (argument.compare(QLatin1String(entry.first), Qt::CaseInsensitive) ==
+                            0) {
+                            const VB button = entry.second;
+                            auto* pad = input_subsystem->GetVirtualGamepad();
+                            pad->SetButtonState(0, button, true);
+                            QTimer::singleShot(180, this, [this, button] {
+                                input_subsystem->GetVirtualGamepad()->SetButtonState(0, button,
+                                                                                     false);
+                            });
+                            found = true;
+                            break;
+                        }
+                    }
+                    log_line(found ? QStringLiteral("pressed %1").arg(argument)
+                                   : QStringLiteral("unknown button %1").arg(argument));
+                } else if (command == QStringLiteral("f5")) {
+                    log_line(QStringLiteral("F5 -> ") + hotkey_save());
+                } else if (command == QStringLiteral("f7")) {
+                    log_line(QStringLiteral("F7 -> ") + hotkey_load());
+                } else if (command == QStringLiteral("fps")) {
+                    SaveStateSelfTestFps(argument, log_line);
+                } else if (command == QStringLiteral("limit")) {
+                    Settings::values.use_speed_limit.SetValue(argument != QStringLiteral("off"));
+                    log_line(QStringLiteral("speed limit %1").arg(argument));
+                } else if (command == QStringLiteral("hold") ||
+                           command == QStringLiteral("release")) {
+                    using VB = InputCommon::VirtualGamepad::VirtualButton;
+                    static const std::pair<const char*, VB> hold_names[] = {
+                        {"a", VB::ButtonA},     {"b", VB::ButtonB},     {"x", VB::ButtonX},
+                        {"y", VB::ButtonY},     {"l", VB::TriggerL},    {"r", VB::TriggerR},
+                        {"zl", VB::TriggerZL},  {"zr", VB::TriggerZR},  {"up", VB::ButtonUp},
+                        {"down", VB::ButtonDown}, {"left", VB::ButtonLeft},
+                        {"right", VB::ButtonRight},
+                    };
+                    for (const auto& entry : hold_names) {
+                        if (argument.compare(QLatin1String(entry.first), Qt::CaseInsensitive) ==
+                            0) {
+                            input_subsystem->GetVirtualGamepad()->SetButtonState(
+                                0, entry.second, command == QStringLiteral("hold"));
+                        }
+                    }
+                    log_line(QStringLiteral("%1 %2").arg(command, argument));
+                } else if (command == QStringLiteral("stick")) {
+                    // "stick <x> <y>" holds the left stick there until changed.
+                    const QStringList parts = argument.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+                    const float x = parts.size() > 0 ? parts[0].toFloat() : 0.0f;
+                    const float y = parts.size() > 1 ? parts[1].toFloat() : 0.0f;
+                    input_subsystem->GetVirtualGamepad()->SetStickPosition(
+                        0, InputCommon::VirtualGamepad::VirtualStick::Left, x, y);
+                    log_line(QStringLiteral("stick %1").arg(argument));
+                } else if (command == QStringLiteral("shot")) {
+                    render_window->CaptureScreenshot(script->dir + QLatin1Char('/') + argument);
+                    log_line(QStringLiteral("screenshot requested: %1").arg(argument));
+                } else if (command == QStringLiteral("quit")) {
+                    log_line(QStringLiteral("quit"));
+                    script_timer->stop();
+                    close();
+                    return;
+                } else {
+                    log_line(QStringLiteral("unknown step: %1").arg(line));
+                }
+                ++script->index;
+            });
+            script_timer->start(250);
+        }
+    }
 
     connect_shortcut(QStringLiteral("Exit Fullscreen"), [&] {
         if (emulation_running && ui->action_Fullscreen->isChecked()) {
@@ -4319,6 +4721,13 @@ void MainWindow::UpdateStatusBar() {
     }
 
     auto results = QtCommon::system->GetAndResetPerfStats();
+    if (g_ss_perf.active) {
+        g_ss_perf.fps_sum += results.average_game_fps;
+        g_ss_perf.speed_sum += results.emulation_speed;
+        g_ss_perf.frametime_sum += results.frametime;
+        g_ss_perf.fps_min = (std::min)(g_ss_perf.fps_min, results.average_game_fps);
+        ++g_ss_perf.samples;
+    }
     auto& shader_notify = QtCommon::system->GPU().ShaderNotify();
     const int shaders_building = shader_notify.ShadersBuilding();
 

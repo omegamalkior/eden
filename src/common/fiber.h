@@ -8,6 +8,9 @@
 
 #include <functional>
 #include <memory>
+#include <vector>
+
+#include "common/common_types.h"
 
 namespace boost::context::detail {
 struct transfer_t;
@@ -48,6 +51,15 @@ public:
     void SetRewindPoint(std::function<void()>&& rewind_func);
     /// Only call from main thread's fiber
     void Exit();
+
+    /// Save state support: copies the used part of this parked fiber's stack and its context.
+    /// Leaves out empty if the fiber is not parked on its own stack.
+    void SaveStackState(std::vector<u8>& out) const;
+    /// Save state support: restores a stack previously captured with SaveStackState.
+    bool LoadStackState(const std::vector<u8>& in);
+    /// Save state support: address range of this fiber's own stack (false for thread fibers).
+    bool GetStackRange(uintptr_t& base, uintptr_t& top) const;
+
 private:
     Fiber();
     void Start(boost::context::detail::transfer_t& transfer);

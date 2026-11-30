@@ -11,6 +11,7 @@
 #include <list>
 #include <memory>
 #include <string>
+#include <utility>
 #include <ankerl/unordered_dense.h>
 #include <vector>
 
@@ -48,6 +49,7 @@ class KClientSession;
 class KDebug;
 class KDeviceAddressSpace;
 class KDynamicPageManager;
+class KPageTableSlabHeap;
 class KEvent;
 class KEventInfo;
 class KHandleTable;
@@ -326,6 +328,18 @@ private:
     std::unique_ptr<Impl> impl;
 
     bool exception_exited{};
+
+public:
+    /// Save state support (experimental): host-side kernel state that lives outside guest RAM.
+    void CollectSaveStateRegions(std::vector<std::pair<void*, std::size_t>>& out);
+    void SaveStateGetRegisteredObjects(std::vector<KAutoObject*>& objects,
+                                       std::vector<KAutoObject*>& in_use_objects);
+    void SaveStateSetRegisteredObjects(const std::vector<KAutoObject*>& objects,
+                                       const std::vector<KAutoObject*>& in_use_objects);
+    std::vector<KProcess*> SaveStateGetProcesses();
+    void SaveStateSingletons(std::vector<std::pair<void*, std::size_t>>& out);
+    KDynamicPageManager* SaveStateResourcePageManager();
+    KPageTableSlabHeap* SaveStatePageTableHeap();
 
 private:
     /// Helper to encapsulate all slab heaps in a single heap allocated container

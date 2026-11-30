@@ -119,6 +119,7 @@ public:
     };
 
     explicit NvMap(Container& core, Tegra::Host1x::Host1x& host1x);
+    ~NvMap();
 
     /**
      * @brief Creates an unallocated handle of the given size
@@ -156,6 +157,9 @@ public:
     std::optional<FreeInfo> FreeHandle(Handle::Id handle, bool internal_session);
 
     void UnmapAllHandles(NvCore::SessionId session_id);
+
+    /// Save states: find the handle whose device mapping contains an address.
+    bool SaveStateFindHandle(DAddr address, u32& id, u64& offset, u64& remaining);
 
 private:
     std::list<std::shared_ptr<Handle>> unmap_queue{};

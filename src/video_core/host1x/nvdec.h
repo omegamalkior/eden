@@ -7,6 +7,8 @@
 #pragma once
 
 #include <memory>
+#include <cstring>
+#include <memory>
 #include <vector>
 #include <variant>
 
@@ -33,6 +35,21 @@ public:
 
     u32 GetSyncpoint() const {
         return syncpoint;
+    }
+
+    void SaveStateRegs(std::vector<u8>& out) const override {
+        const auto* p = reinterpret_cast<const u8*>(std::addressof(regs));
+        out.assign(p, p + sizeof(regs));
+    }
+    void LoadStateRegs(const u8* data, std::size_t size) override {
+        if (size != sizeof(regs)) {
+            return;
+        }
+        std::memcpy(static_cast<void*>(std::addressof(regs)), data, size);
+        // The codec is chosen once at the start of a stream; set it up again.
+        if (static_cast<u64>(regs.set_codec_id) != 0) {
+            CreateDecoder(regs.set_codec_id);
+        }
     }
 
 private:

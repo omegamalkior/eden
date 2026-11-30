@@ -1325,6 +1325,81 @@ struct KernelCore::SlabHeapContainer {
     KSlabHeap<KDebug> debug;
 };
 
+void KernelCore::CollectSaveStateRegions(std::vector<std::pair<void*, std::size_t>>& out) {
+    out.emplace_back(static_cast<void*>(slab_heap_container.get()), sizeof(SlabHeapContainer));
+    out.emplace_back(static_cast<void*>(std::addressof(impl->page_buffer_slab_heap)),
+                     sizeof(impl->page_buffer_slab_heap));
+#define SAVE_STATE_OPTIONAL(name)                                                                  \
+    if (impl->name) {                                                                              \
+        out.emplace_back(static_cast<void*>(std::addressof(*impl->name)), sizeof(*impl->name));    \
+    }
+    SAVE_STATE_OPTIONAL(hardware_timer)
+    SAVE_STATE_OPTIONAL(global_object_list_container)
+    SAVE_STATE_OPTIONAL(object_name_global_data)
+    SAVE_STATE_OPTIONAL(memory_manager)
+    SAVE_STATE_OPTIONAL(resource_manager_page_manager)
+    SAVE_STATE_OPTIONAL(page_table_heap)
+    SAVE_STATE_OPTIONAL(app_memory_block_heap)
+    SAVE_STATE_OPTIONAL(sys_memory_block_heap)
+    SAVE_STATE_OPTIONAL(block_info_heap)
+    SAVE_STATE_OPTIONAL(app_page_table_manager)
+    SAVE_STATE_OPTIONAL(sys_page_table_manager)
+    SAVE_STATE_OPTIONAL(app_memory_block_manager)
+    SAVE_STATE_OPTIONAL(sys_memory_block_manager)
+    SAVE_STATE_OPTIONAL(app_block_info_manager)
+    SAVE_STATE_OPTIONAL(sys_block_info_manager)
+    SAVE_STATE_OPTIONAL(app_system_resource)
+    SAVE_STATE_OPTIONAL(sys_system_resource)
+#undef SAVE_STATE_OPTIONAL
+}
+
+void KernelCore::SaveStateGetRegisteredObjects(std::vector<KAutoObject*>& objects,
+                                               std::vector<KAutoObject*>& in_use_objects) {
+    {
+        std::scoped_lock lk{impl->registered_objects_lock};
+        objects.assign(impl->registered_objects.begin(), impl->registered_objects.end());
+    }
+    {
+        std::scoped_lock lk{impl->registered_in_use_objects_lock};
+        in_use_objects.assign(impl->registered_in_use_objects.begin(),
+                              impl->registered_in_use_objects.end());
+    }
+}
+
+void KernelCore::SaveStateSetRegisteredObjects(const std::vector<KAutoObject*>& objects,
+                                               const std::vector<KAutoObject*>& in_use_objects) {
+    {
+        std::scoped_lock lk{impl->registered_objects_lock};
+        impl->registered_objects.clear();
+        impl->registered_objects.insert(objects.begin(), objects.end());
+    }
+    {
+        std::scoped_lock lk{impl->registered_in_use_objects_lock};
+        impl->registered_in_use_objects.clear();
+        impl->registered_in_use_objects.insert(in_use_objects.begin(), in_use_objects.end());
+    }
+}
+
+void KernelCore::SaveStateSingletons(std::vector<std::pair<void*, std::size_t>>& out) {
+    out.emplace_back(static_cast<void*>(this), sizeof(KernelCore));
+    out.emplace_back(static_cast<void*>(impl.get()), sizeof(Impl));
+    out.emplace_back(static_cast<void*>(std::addressof(impl->system)), sizeof(Core::System));
+}
+
+std::vector<KProcess*> KernelCore::SaveStateGetProcesses() {
+    std::scoped_lock lk{impl->process_list_lock};
+    return impl->process_list;
+}
+
+KDynamicPageManager* KernelCore::SaveStateResourcePageManager() {
+    return impl->resource_manager_page_manager ? std::addressof(*impl->resource_manager_page_manager)
+                                               : nullptr;
+}
+
+KPageTableSlabHeap* KernelCore::SaveStatePageTableHeap() {
+    return impl->page_table_heap ? std::addressof(*impl->page_table_heap) : nullptr;
+}
+
 template <typename T>
 KSlabHeap<T>& KernelCore::SlabHeap() {
     if constexpr (std::is_same_v<T, KClientSession>) {

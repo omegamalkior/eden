@@ -132,11 +132,24 @@ Core::Memory::Memory& GetCurrentMemory(KernelCore& kernel);
 class KThread final : public KAutoObjectWithSlabHeapAndContainer<KThread, KWorkerTask>,
                       public Common::IntrusiveListBaseNode<KThread>,
                       public KTimerTask {
+    friend struct SaveStateAccess;
     KERNEL_AUTOOBJECT_TRAITS(KThread, KSynchronizationObject);
 
 private:
     friend class KScheduler;
     friend class KProcess;
+
+public:
+    /// Save state support: how a restored thread re-enters a condition variable wait.
+    /// 0 = normal, 1 = already released the lock, 2 = already signalled and waiting for the lock.
+    u8 GetSaveStateWaitMode() const {
+        return m_save_state_wait_mode;
+    }
+    void SetSaveStateWaitMode(u8 mode) {
+        m_save_state_wait_mode = mode;
+    }
+    /// Save state support: applies a suspension that was deferred while in a system call.
+    void SuspendIfRequested();
 
 public:
     static constexpr s32 DefaultThreadPriority = 44;
@@ -903,6 +916,7 @@ private:
     s64 m_last_scheduled_tick{};
     std::array<QueueEntry, Core::Hardware::NUM_CPU_CORES> m_per_core_priority_queue_entry{};
     KThreadQueue* m_wait_queue{};
+    u8 m_save_state_wait_mode{};
     LockWithPriorityInheritanceInfoList m_held_lock_info_list{};
     LockWithPriorityInheritanceInfo* m_waiting_lock_info{};
     WaiterList m_pinned_waiter_list{};

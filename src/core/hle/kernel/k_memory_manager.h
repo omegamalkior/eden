@@ -25,6 +25,7 @@ namespace Kernel {
 class KPageGroup;
 
 class KMemoryManager {
+    friend struct SaveStateAccess;
 public:
     enum class Pool : u32 {
         Application = 0,
@@ -190,6 +191,7 @@ public:
 
 private:
     class Impl {
+        friend struct SaveStateAccess;
     public:
         static size_t CalculateManagementOverheadSize(size_t region_size);
 

@@ -28,6 +28,7 @@ static_assert(sizeof(PageTablePage) == PageSize);
 } // namespace impl
 
 class KPageTableSlabHeap : public KDynamicSlabHeap<impl::PageTablePage, true> {
+    friend struct SaveStateAccess;
 public:
     using RefCount = u16;
     static constexpr size_t PageTableSize = sizeof(impl::PageTablePage);

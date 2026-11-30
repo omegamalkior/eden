@@ -18,6 +18,7 @@ class System;
 namespace Kernel {
 
 class KConditionVariable {
+    friend struct SaveStateAccess;
 public:
     using ThreadTree = typename KThread::ConditionVariableThreadTreeType;
 

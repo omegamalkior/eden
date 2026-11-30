@@ -15,6 +15,7 @@ struct EventType;
 namespace Kernel {
 
 class KHardwareTimer : /* public KInterruptTask, */ public KHardwareTimerBase {
+    friend struct SaveStateAccess;
 public:
     explicit KHardwareTimer(KernelCore& kernel) : KHardwareTimerBase{kernel} {}
 

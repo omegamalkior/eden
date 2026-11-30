@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <atomic>
 #include <random>
 
 #include "common/literals.h"
@@ -203,7 +204,11 @@ u64 GenerateUniformRange(u64 min, u64 max, F f) {
 } // Anonymous namespace
 
 u64 KSystemControl::GenerateRandomRange(u64 min, u64 max) {
-    return GenerateUniformRange(min, max, Common::Random::GetMT19937());
+    // Save state support: use a deterministic sequence so the kernel lays its tables out the
+    // same way on every boot.
+    static std::atomic<u32> save_state_rng_counter{0};
+    return GenerateUniformRange(min, max,
+                                std::mt19937(0x5A7E57A7U + save_state_rng_counter.fetch_add(1)));
 }
 
 size_t KSystemControl::CalculateRequiredSecureMemorySize(size_t size, u32 pool) {

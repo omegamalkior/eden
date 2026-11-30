@@ -4,10 +4,14 @@
 // SPDX-FileCopyrightText: 2022 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <array>
+#include <cstring>
+
 #include "common/assert.h"
 #include "common/logging.h"
 #include "common/settings.h"
 #include "core/core.h"
+#include "core/savestate_hooks.h"
 #include "video_core/control/channel_state.h"
 #include "video_core/dma_pusher.h"
 #include "video_core/engines/fermi_2d.h"
@@ -25,34 +29,108 @@ namespace Tegra::Engines {
 Puller::Puller(GPU& gpu_, MemoryManager& memory_manager_, DmaPusher& dma_pusher_,
                Control::ChannelState& channel_state_)
     : gpu{gpu_}, memory_manager{memory_manager_}, dma_pusher{dma_pusher_}, channel_state{
-                                                                               channel_state_} {}
+                                                                               channel_state_} {
+    // Save states: which engine each command subchannel talks to, and the registers of the
+    // smaller engines, travel with a state file (the game set them up long before the save).
+    Core::SaveStateHooks::Register(
+        "gpu_puller", this,
+        [this](Core::SaveStateHooks::Writer& w) {
+            const auto raw = [&w](const void* data, std::size_t size) {
+                w.Pod(static_cast<u32>(size));
+                const auto* p = static_cast<const u8*>(data);
+                w.data.insert(w.data.end(), p, p + size);
+            };
+            for (const EngineID id : bound_engines) {
+                w.Pod(static_cast<u32>(id));
+            }
+            raw(std::addressof(regs), sizeof(regs));
+            const bool ready = channel_state.fermi_2d && channel_state.kepler_compute &&
+                               channel_state.maxwell_dma && channel_state.kepler_memory;
+            w.Pod(static_cast<u8>(ready ? 1 : 0));
+            if (ready) {
+                raw(std::addressof(channel_state.fermi_2d->regs),
+                    sizeof(channel_state.fermi_2d->regs));
+                raw(std::addressof(channel_state.kepler_compute->regs),
+                    sizeof(channel_state.kepler_compute->regs));
+                raw(std::addressof(channel_state.maxwell_dma->regs),
+                    sizeof(channel_state.maxwell_dma->regs));
+                raw(std::addressof(channel_state.kepler_memory->regs),
+                    sizeof(channel_state.kepler_memory->regs));
+            }
+        },
+        [this](Core::SaveStateHooks::Reader& r) {
+            const auto raw = [&r](void* data, std::size_t size) {
+                const u32 stored = r.Pod<u32>();
+                if (!r.ok || r.pos + stored > r.data.size()) {
+                    r.ok = false;
+                    return;
+                }
+                if (stored == size) {
+                    std::memcpy(data, r.data.data() + r.pos, size);
+                }
+                r.pos += stored;
+            };
+            std::array<u32, 8> ids{};
+            for (auto& id : ids) {
+                id = r.Pod<u32>();
+            }
+            raw(std::addressof(regs), sizeof(regs));
+            const bool ready = r.Pod<u8>() != 0;
+            const bool have = channel_state.fermi_2d && channel_state.kepler_compute &&
+                              channel_state.maxwell_dma && channel_state.kepler_memory &&
+                              channel_state.maxwell_3d;
+            if (!r.ok || !have) {
+                return;
+            }
+            if (ready) {
+                raw(std::addressof(channel_state.fermi_2d->regs),
+                    sizeof(channel_state.fermi_2d->regs));
+                raw(std::addressof(channel_state.kepler_compute->regs),
+                    sizeof(channel_state.kepler_compute->regs));
+                raw(std::addressof(channel_state.maxwell_dma->regs),
+                    sizeof(channel_state.maxwell_dma->regs));
+                raw(std::addressof(channel_state.kepler_memory->regs),
+                    sizeof(channel_state.kepler_memory->regs));
+            }
+            for (u32 subchannel = 0; subchannel < 8; ++subchannel) {
+                if (ids[subchannel] != 0) {
+                    BindEngine(subchannel, static_cast<EngineID>(ids[subchannel]));
+                }
+            }
+        });
+}
 
-Puller::~Puller() = default;
+Puller::~Puller() {
+    Core::SaveStateHooks::Unregister(this);
+}
 
 void Puller::ProcessBindMethod(const MethodCall& method_call) {
     // Bind the current subchannel to the desired engine id.
     LOG_DEBUG(HW_GPU, "Binding subchannel {} to engine {}", method_call.subchannel,
               method_call.argument);
-    const auto engine_id = static_cast<EngineID>(method_call.argument);
-    bound_engines[method_call.subchannel] = engine_id;
+    BindEngine(method_call.subchannel, static_cast<EngineID>(method_call.argument));
+}
+
+void Puller::BindEngine(u32 subchannel_id, EngineID engine_id) {
+    bound_engines[subchannel_id] = engine_id;
     switch (engine_id) {
     case EngineID::FERMI_TWOD_A:
-        dma_pusher.BindSubchannel(&*channel_state.fermi_2d, method_call.subchannel, EngineTypes::Fermi2D);
+        dma_pusher.BindSubchannel(&*channel_state.fermi_2d, subchannel_id, EngineTypes::Fermi2D);
         break;
     case EngineID::MAXWELL_B:
-        dma_pusher.BindSubchannel(&*channel_state.maxwell_3d, method_call.subchannel, EngineTypes::Maxwell3D);
+        dma_pusher.BindSubchannel(&*channel_state.maxwell_3d, subchannel_id, EngineTypes::Maxwell3D);
         break;
     case EngineID::KEPLER_COMPUTE_B:
-        dma_pusher.BindSubchannel(&*channel_state.kepler_compute, method_call.subchannel, EngineTypes::KeplerCompute);
+        dma_pusher.BindSubchannel(&*channel_state.kepler_compute, subchannel_id, EngineTypes::KeplerCompute);
         break;
     case EngineID::MAXWELL_DMA_COPY_A:
-        dma_pusher.BindSubchannel(&*channel_state.maxwell_dma, method_call.subchannel, EngineTypes::MaxwellDMA);
+        dma_pusher.BindSubchannel(&*channel_state.maxwell_dma, subchannel_id, EngineTypes::MaxwellDMA);
         break;
     case EngineID::KEPLER_INLINE_TO_MEMORY_B:
-        dma_pusher.BindSubchannel(&*channel_state.kepler_memory, method_call.subchannel, EngineTypes::KeplerMemory);
+        dma_pusher.BindSubchannel(&*channel_state.kepler_memory, subchannel_id, EngineTypes::KeplerMemory);
         break;
     case EngineID::NV01_TIMER:
-        dma_pusher.BindSubchannel(&*channel_state.nv01_timer, method_call.subchannel, EngineTypes::Nv01Timer);
+        dma_pusher.BindSubchannel(&*channel_state.nv01_timer, subchannel_id, EngineTypes::Nv01Timer);
         break;
     default:
         UNIMPLEMENTED_MSG("Unimplemented engine {:04X}", engine_id);

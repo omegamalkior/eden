@@ -120,8 +120,9 @@ public:
 };
 
 void GenerateRandom(std::span<u64> out_random) {
+    // Save state support: a fixed seed keeps the game's own memory layout the same on every boot.
     std::mt19937 rng(Settings::values.rng_seed_enabled ? Settings::values.rng_seed.GetValue()
-                                                       : static_cast<u32>(std::time(nullptr)));
+                                                       : static_cast<u32>(0x5A7E57A7U));
     std::uniform_int_distribution<u64> distribution;
     std::generate(out_random.begin(), out_random.end(), [&] { return distribution(rng); });
 }

@@ -19,6 +19,7 @@ namespace Kernel {
 class KernelCore;
 
 class KAddressArbiter {
+    friend struct SaveStateAccess;
 public:
     using ThreadTree = KConditionVariable::ThreadTree;
 

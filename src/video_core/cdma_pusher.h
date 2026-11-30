@@ -109,6 +109,15 @@ public:
     CDmaPusher() = delete;
     virtual ~CDmaPusher();
 
+    /// Save states: the device registers (set up once at the start of a stream).
+    virtual void SaveStateRegs(std::vector<u8>& out) const {
+        (void)out;
+    }
+    virtual void LoadStateRegs(const u8* data, std::size_t size) {
+        (void)data;
+        (void)size;
+    }
+
     void PushEntries(ChCommandHeaderList&& entries) {
         std::scoped_lock l{command_mutex};
         command_lists.push_back(std::move(entries));

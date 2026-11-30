@@ -2501,6 +2501,12 @@ void Call(Core::System& system, u32 imm) {
     auto& process = GetCurrentProcess(kernel);
     std::array<uint64_t, 8> args;
     kernel.CurrentPhysicalCore().SaveSvcArguments(process, args);
+    // Save state support: remember which system call this thread is inside.
+    {
+        auto& sp = GetCurrentThread(kernel).GetStackParameters();
+        sp.current_svc_id = static_cast<u8>(imm);
+        sp.is_calling_svc = true;
+    }
     LOG_TRACE(Kernel_SVC, "{} [0]={:#x} [1]={:#x} [2]={:#x} [3]={:#x} [4]={:#x} [5]={:#x} [6]={:#x}",
         imm, GetArg32(args, 0), GetArg32(args, 1), GetArg32(args, 2),
         GetArg32(args, 3), GetArg32(args, 4), GetArg32(args, 5), GetArg32(args, 6));
@@ -2511,6 +2517,15 @@ void Call(Core::System& system, u32 imm) {
         Call32(system, imm, args);
     //kernel.ExitSVCProfile();
     kernel.CurrentPhysicalCore().LoadSvcArguments(process, args);
+    // Save state support: the call is complete and its results are stored, so a suspension that
+    // was requested while it ran can take effect now.
+    {
+        auto& current_thread = GetCurrentThread(kernel);
+        current_thread.GetStackParameters().is_calling_svc = false;
+        if (current_thread.IsSuspendRequested()) {
+            current_thread.SuspendIfRequested();
+        }
+    }
 }
 
 } // namespace Kernel::Svc

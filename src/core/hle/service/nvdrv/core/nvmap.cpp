@@ -6,6 +6,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <functional>
+#include <string>
+#include <vector>
 
 #include "common/alignment.h"
 #include "common/assert.h"
@@ -13,6 +15,7 @@
 #include "core/hle/service/nvdrv/core/container.h"
 #include "core/hle/service/nvdrv/core/heap_mapper.h"
 #include "core/hle/service/nvdrv/core/nvmap.h"
+#include "core/savestate_hooks.h"
 #include "core/memory.h"
 #include "video_core/host1x/host1x.h"
 
@@ -72,7 +75,185 @@ NvResult NvMap::Handle::Duplicate(bool internal_session) {
     return NvResult::Success;
 }
 
-NvMap::NvMap(Container& core_, Tegra::Host1x::Host1x& host1x_) : host1x{host1x_}, core{core_} {}
+NvMap::NvMap(Container& core_, Tegra::Host1x::Host1x& host1x_) : host1x{host1x_}, core{core_} {
+    // Save states: the game refers to its graphics memory by handle number, so the handle table
+    // travels with a state file and is rebuilt (and mapped again) when the file is loaded.
+    Core::SaveStateHooks::Register(
+        "nvmap", this,
+        [this](Core::SaveStateHooks::Writer& w) {
+            std::scoped_lock lock(handles_lock);
+            w.Pod(next_handle_id.load());
+            w.Pod(static_cast<u32>(handles.size()));
+            for (auto& entry : handles) {
+                auto& h = entry.second;
+                std::scoped_lock hl(h->mutex);
+                w.Pod(h->id);
+                w.Pod(h->size);
+                w.Pod(h->aligned_size);
+                w.Pod(h->orig_size);
+                w.Pod(h->align);
+                w.Pod(h->dupes);
+                w.Pod(h->internal_dupes);
+                w.Pod(h->pins);
+                w.Pod(h->flags.raw);
+                w.Pod(static_cast<u64>(h->address));
+                w.Pod(static_cast<u8>(h->is_shared_mem_mapped ? 1 : 0));
+                w.Pod(h->kind);
+                w.Pod(static_cast<u8>(h->allocated ? 1 : 0));
+                w.Pod(static_cast<u64>(h->session_id.id));
+                w.Pod(static_cast<u8>(h->d_address != 0 ? 1 : 0));
+            }
+        },
+        [this](Core::SaveStateHooks::Reader& r) {
+            struct Saved {
+                u32 id;
+                u64 size, aligned_size, orig_size, align;
+                s32 dupes, internal_dupes;
+                s64 pins;
+                u32 flags;
+                u64 address;
+                bool shared;
+                u8 kind;
+                bool allocated;
+                u64 session;
+                bool mapped;
+            };
+            const u32 next_id = r.Pod<u32>();
+            const u32 count = r.Pod<u32>();
+            if (!r.ok || count > (1U << 20)) {
+                r.ok = false;
+                return;
+            }
+            std::vector<Saved> saved(count);
+            ankerl::unordered_dense::map<u32, std::size_t> by_id;
+            for (u32 n = 0; n < count; ++n) {
+                Saved& e = saved[n];
+                e.id = r.Pod<u32>();
+                e.size = r.Pod<u64>();
+                e.aligned_size = r.Pod<u64>();
+                e.orig_size = r.Pod<u64>();
+                e.align = r.Pod<u64>();
+                e.dupes = r.Pod<s32>();
+                e.internal_dupes = r.Pod<s32>();
+                e.pins = r.Pod<s64>();
+                e.flags = r.Pod<u32>();
+                e.address = r.Pod<u64>();
+                e.shared = r.Pod<u8>() != 0;
+                e.kind = r.Pod<u8>();
+                e.allocated = r.Pod<u8>() != 0;
+                e.session = r.Pod<u64>();
+                e.mapped = r.Pod<u8>() != 0;
+                by_id.emplace(e.id, n);
+            }
+            if (!r.ok) {
+                return;
+            }
+            const auto set_pins = [this](const std::shared_ptr<Handle>& h, s64 pins) {
+                std::scoped_lock hl(h->mutex);
+                std::scoped_lock ql(unmap_queue_lock);
+                h->pins = pins > 0 ? pins : 0;
+                if (h->pins == 0 && h->d_address != 0 && !h->unmap_queue_entry) {
+                    unmap_queue.push_back(h);
+                    h->unmap_queue_entry = std::prev(unmap_queue.end());
+                } else if (h->pins > 0 && h->unmap_queue_entry) {
+                    unmap_queue.erase(*h->unmap_queue_entry);
+                    h->unmap_queue_entry.reset();
+                }
+            };
+            // Handles this run already has in the same shape stay exactly as they are (their
+            // device mapping is still right); everything else is dropped and created again.
+            decltype(handles) copy;
+            {
+                std::scoped_lock lock(handles_lock);
+                copy = handles;
+            }
+            ankerl::unordered_dense::set<u32> kept;
+            for (auto& entry : copy) {
+                auto& h = entry.second;
+                const auto it = by_id.find(entry.first);
+                bool keep = false;
+                if (it != by_id.end()) {
+                    const Saved& e = saved[it->second];
+                    std::scoped_lock hl(h->mutex);
+                    keep = h->size == e.size && h->aligned_size == e.aligned_size &&
+                           static_cast<u64>(h->address) == e.address &&
+                           h->allocated == e.allocated &&
+                           static_cast<u64>(h->session_id.id) == e.session &&
+                           (h->d_address != 0) == e.mapped && h->pin_virt_address == 0;
+                    if (keep) {
+                        h->orig_size = e.orig_size;
+                        h->align = e.align;
+                        h->dupes = e.dupes;
+                        h->internal_dupes = e.internal_dupes;
+                        h->flags.raw = e.flags;
+                        h->is_shared_mem_mapped = e.shared;
+                        h->kind = e.kind;
+                    }
+                }
+                if (keep) {
+                    set_pins(h, saved[it->second].pins);
+                    kept.insert(entry.first);
+                    continue;
+                }
+                {
+                    std::scoped_lock hl(h->mutex);
+                    std::scoped_lock ql(unmap_queue_lock);
+                    if (h->d_address) {
+                        UnmapHandle(*h);
+                    } else if (h->unmap_queue_entry) {
+                        unmap_queue.erase(*h->unmap_queue_entry);
+                        h->unmap_queue_entry.reset();
+                    }
+                    h->pins = 0;
+                }
+                std::scoped_lock lock(handles_lock);
+                handles.erase(entry.first);
+            }
+            for (const Saved& e : saved) {
+                if (kept.contains(e.id)) {
+                    continue;
+                }
+                auto h = std::make_shared<Handle>(e.size, e.id);
+                h->aligned_size = e.aligned_size;
+                h->orig_size = e.orig_size;
+                h->align = e.align;
+                h->dupes = e.dupes;
+                h->internal_dupes = e.internal_dupes;
+                h->flags.raw = e.flags;
+                h->address = static_cast<VAddr>(e.address);
+                h->is_shared_mem_mapped = e.shared;
+                h->kind = e.kind;
+                h->allocated = e.allocated;
+                h->session_id.id = static_cast<size_t>(e.session);
+                AddHandle(h);
+                if (e.mapped && h->allocated && h->address != 0) {
+                    PinHandle(e.id, false);
+                    set_pins(h, e.pins);
+                }
+            }
+            next_handle_id.store(next_id);
+            Core::SaveStateHooks::Note(std::to_string(kept.size()) + "/" + std::to_string(count) +
+                                       " graphics handles kept");
+        });
+}
+
+NvMap::~NvMap() {
+    Core::SaveStateHooks::Unregister(this);
+}
+
+bool NvMap::SaveStateFindHandle(DAddr address, u32& id, u64& offset, u64& remaining) {
+    std::scoped_lock lock(handles_lock);
+    for (auto& [handle_id, h] : handles) {
+        if (h->d_address != 0 && address >= h->d_address &&
+            address < h->d_address + h->aligned_size) {
+            id = handle_id;
+            offset = address - h->d_address;
+            remaining = h->aligned_size - offset;
+            return true;
+        }
+    }
+    return false;
+}
 
 void NvMap::AddHandle(std::shared_ptr<Handle> handle_description) {
     std::scoped_lock lock(handles_lock);

@@ -30,6 +30,7 @@ static_assert(Svc::LowestThreadPriority >= HighestCoreMigrationAllowedPriority);
 static_assert(Svc::HighestThreadPriority <= HighestCoreMigrationAllowedPriority);
 
 class GlobalSchedulerContext final {
+    friend struct SaveStateAccess;
     friend class KScheduler;
 
 public:

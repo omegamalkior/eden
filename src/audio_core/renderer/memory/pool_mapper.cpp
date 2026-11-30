@@ -3,6 +3,8 @@
 
 #include "audio_core/renderer/memory/address_info.h"
 #include "audio_core/renderer/memory/pool_mapper.h"
+#include "common/logging.h"
+#include "core/savestate_hooks.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/svc.h"
 
@@ -92,6 +94,14 @@ bool PoolMapper::TryAttachBuffer(BehaviorInfo::ErrorInfo& error_info, AddressInf
     address_info.Setup(address, size);
 
     if (!FillDspAddr(address_info)) {
+        if (Core::SaveStateHooks::LoadedFromFile()) {
+            // Save states: after a state file is loaded the renderer does not know the pools the
+            // game attached earlier; use the memory directly.
+            address_info.SetForceMappedDspAddr(address_info.GetCpuAddr());
+            error_info.error_code = ResultSuccess;
+            error_info.address = CpuAddr(0);
+            return true;
+        }
         error_info.error_code = Service::Audio::ResultInvalidAddressInfo;
         error_info.address = address;
         return force_map;
@@ -178,6 +188,21 @@ MemoryPoolInfo::ResultState PoolMapper::Update(MemoryPoolInfo& pool,
                                                MemoryPoolInfo::OutStatus& out_params) const {
     if (in_params.state != MemoryPoolInfo::State::RequestAttach &&
         in_params.state != MemoryPoolInfo::State::RequestDetach) {
+        // Save states: after a state file is loaded into a fresh process the game believes this
+        // pool is attached while the renderer has never seen it. Attach it quietly.
+        if (in_params.state != MemoryPoolInfo::State::Invalid &&
+            in_params.state != MemoryPoolInfo::State::Detached &&
+            in_params.state != MemoryPoolInfo::State::Released && !pool.IsMapped() &&
+            in_params.address != 0 && in_params.size != 0 &&
+            Common::Is4KBAligned(in_params.address) && Common::Is4KBAligned(in_params.size)) {
+            LOG_INFO(Service_Audio, "SaveState: re-attaching memory pool {:#x} size {:#x} state {}",
+                     in_params.address, in_params.size, static_cast<u32>(in_params.state));
+            pool.SetCpuAddress(in_params.address, in_params.size);
+            Map(pool);
+            if (!pool.IsMapped()) {
+                pool.SetCpuAddress(0, 0);
+            }
+        }
         return MemoryPoolInfo::ResultState::Success;
     }
 
@@ -200,6 +225,10 @@ MemoryPoolInfo::ResultState PoolMapper::Update(MemoryPoolInfo& pool,
         return MemoryPoolInfo::ResultState::MapFailed;
 
     case MemoryPoolInfo::State::RequestDetach:
+        if (Core::SaveStateHooks::LoadedFromFile() && !pool.IsMapped()) {
+            out_params.state = MemoryPoolInfo::State::Detached;
+            return MemoryPoolInfo::ResultState::Success;
+        }
         if (pool.GetCpuAddress() != in_params.address || pool.GetSize() != in_params.size) {
             return MemoryPoolInfo::ResultState::BadParam;
         }

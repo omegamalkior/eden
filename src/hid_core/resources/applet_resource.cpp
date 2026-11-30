@@ -8,13 +8,22 @@
 #include "core/hle/kernel/k_shared_memory.h"
 #include "hid_core/hid_result.h"
 #include "hid_core/resources/applet_resource.h"
+#include "core/savestate_hooks.h"
 #include "hid_core/resources/shared_memory_format.h"
 
 namespace Service::HID {
 
-AppletResource::AppletResource(Core::System& system_) : system{system_} {}
+AppletResource::AppletResource(Core::System& system_) : system{system_} {
+    Core::SaveStateHooks::RegisterPost(this, [this] {
+        for (auto& aruid_data : data) {
+            Core::SaveStateHooks::Relocate(aruid_data.shared_memory_format);
+        }
+    });
+}
 
-AppletResource::~AppletResource() = default;
+AppletResource::~AppletResource() {
+    Core::SaveStateHooks::Unregister(this);
+}
 
 Result AppletResource::CreateAppletResource(u64 aruid) {
     const u64 index = GetIndexFromAruid(aruid);

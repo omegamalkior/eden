@@ -211,6 +211,60 @@ void MemoryManager::Unmap(GPUVAddr gpu_addr, std::size_t size) {
     PageTableOp<EntryType::Free>(gpu_addr, 0, size, PTEKind::INVALID);
 }
 
+void MemoryManager::SaveStateExport(std::vector<SaveStateRun>& out) const {
+    const auto scan = [&](bool big) {
+        const auto& table = big ? big_entries : entries;
+        const u64 bits = big ? big_page_bits : page_bits;
+        const u64 psize = 1ULL << bits;
+        for (std::size_t w = 0; w < table.size(); ++w) {
+            const u64 word = table[w];
+            if (word == 0) {
+                continue;
+            }
+            for (std::size_t sub_index = 0; sub_index < 32; ++sub_index) {
+                const auto type = static_cast<EntryType>((word >> (2 * sub_index)) & 0x03ULL);
+                if (type == EntryType::Free) {
+                    continue;
+                }
+                const GPUVAddr addr = (static_cast<u64>(w) * 32 + sub_index) << bits;
+                u64 dev = 0;
+                u32 kind = 0;
+                if (type == EntryType::Mapped) {
+                    if (big) {
+                        dev = static_cast<u64>(big_page_table_dev[PageEntryIndex<true>(addr)])
+                              << cpu_page_bits;
+                    } else {
+                        dev = static_cast<u64>(page_table[PageEntryIndex<false>(addr)])
+                              << cpu_page_bits;
+                    }
+                    kind = static_cast<u32>(kind_map.GetValueAt(addr));
+                }
+                if (!out.empty()) {
+                    auto& last = out.back();
+                    if (last.big == (big ? 1 : 0) && last.type == static_cast<u8>(type) &&
+                        last.gpu_addr + last.size == addr && last.kind == kind &&
+                        (type != EntryType::Mapped || last.dev_addr + last.size == dev)) {
+                        last.size += psize;
+                        continue;
+                    }
+                }
+                out.push_back(SaveStateRun{addr, psize, dev, kind, static_cast<u8>(type),
+                                           static_cast<u8>(big ? 1 : 0)});
+            }
+        }
+    };
+    scan(true);
+    scan(false);
+}
+
+void MemoryManager::SaveStateClear() {
+    std::vector<SaveStateRun> runs;
+    SaveStateExport(runs);
+    for (const auto& run : runs) {
+        Unmap(run.gpu_addr, run.size);
+    }
+}
+
 std::optional<DAddr> MemoryManager::GpuToCpuAddress(GPUVAddr gpu_addr) const {
     if (!IsWithinGPUAddressRange(gpu_addr)) [[unlikely]] {
         return std::nullopt;

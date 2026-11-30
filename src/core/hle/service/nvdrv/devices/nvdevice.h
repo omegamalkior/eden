@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <array>
 #include <span>
 #include <vector>
 
@@ -26,6 +27,13 @@ class nvdevice {
 public:
     explicit nvdevice(Core::System& system_) : system{system_} {}
     virtual ~nvdevice() = default;
+
+    /// Save states: a few plain per-device values (meaning is up to the device). With
+    /// write_back the values are applied to the device instead of read from it.
+    virtual void SaveStateFields(std::array<u32, 4>& fields, bool write_back) {
+        (void)fields;
+        (void)write_back;
+    }
 
     /**
      * Handles an ioctl1 request.

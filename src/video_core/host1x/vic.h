@@ -6,6 +6,9 @@
 
 #pragma once
 
+#include <cstring>
+#include <memory>
+#include <vector>
 #include <condition_variable>
 #include <functional>
 #include <memory>
@@ -611,6 +614,16 @@ public:
 
     /// Write to the device state.
     void ProcessMethod(u32 method, u32 arg) noexcept override;
+
+    void SaveStateRegs(std::vector<u8>& out) const override {
+        const auto* p = reinterpret_cast<const u8*>(std::addressof(regs));
+        out.assign(p, p + sizeof(regs));
+    }
+    void LoadStateRegs(const u8* data, std::size_t size) override {
+        if (size == sizeof(regs)) {
+            std::memcpy(static_cast<void*>(std::addressof(regs)), data, size);
+        }
+    }
 
 private:
     void Execute() noexcept;

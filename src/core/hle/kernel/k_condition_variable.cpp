@@ -277,6 +277,17 @@ Result KConditionVariable::Wait(KProcessAddress addr, u64 key, u32 value, s64 ti
     ThreadQueueImplForKConditionVariableWaitConditionVariable wait_queue(m_kernel,
                                                                          std::addressof(m_tree));
 
+    // Save state support: a thread restored from a save state re-enters this wait.
+    const u8 restore_mode = cur_thread->GetSaveStateWaitMode();
+    cur_thread->SetSaveStateWaitMode(0);
+    if (restore_mode == 2) {
+        // It had already been signalled and was waiting to take the lock back.
+        u32 lock_value{};
+        R_UNLESS(ReadFromUser(m_kernel, std::addressof(lock_value), addr),
+                 ResultInvalidCurrentMemory);
+        R_RETURN(WaitForAddress(m_kernel, lock_value & ~Svc::HandleWaitMask, addr, value));
+    }
+
     {
         KScopedSchedulerLockAndSleep slp(m_kernel, std::addressof(timer), cur_thread, timeout);
 
@@ -287,7 +298,8 @@ Result KConditionVariable::Wait(KProcessAddress addr, u64 key, u32 value, s64 ti
         }
 
         // Update the value and process for the next owner.
-        {
+        // (Skipped for a restored thread that had already released the lock.)
+        if (restore_mode != 1) {
             // Remove waiter thread.
             bool has_waiters{};
             KThread* next_owner_thread =

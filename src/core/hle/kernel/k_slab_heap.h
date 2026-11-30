@@ -15,12 +15,17 @@
 #include "common/spin_lock.h"
 
 namespace Kernel {
+struct SaveStateAccess;
+}
+
+namespace Kernel {
 
 class KernelCore;
 
 namespace impl {
 
 class KSlabHeapImpl {
+    friend struct ::Kernel::SaveStateAccess;
     YUZU_NON_COPYABLE(KSlabHeapImpl);
     YUZU_NON_MOVEABLE(KSlabHeapImpl);
 
@@ -75,6 +80,7 @@ private:
 
 template <bool SupportDynamicExpansion>
 class KSlabHeapBase : protected impl::KSlabHeapImpl {
+    friend struct ::Kernel::SaveStateAccess;
     YUZU_NON_COPYABLE(KSlabHeapBase);
     YUZU_NON_MOVEABLE(KSlabHeapBase);
 

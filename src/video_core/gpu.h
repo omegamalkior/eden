@@ -171,6 +171,9 @@ public:
     /// Tick pending requests within the GPU.
     void TickWork();
 
+    /// Save states: wait (up to 2 s) until the GPU thread has finished all queued work.
+    bool DrainForSaveState();
+
     /// Gets a mutable reference to the Host1x interface
     [[nodiscard]] Host1x::Host1x& Host1x();
 

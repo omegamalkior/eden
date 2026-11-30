@@ -1,0 +1,78 @@
+// SPDX-FileCopyrightText: Copyright 2025 Eden Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#pragma once
+
+#include <cstring>
+#include <functional>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "common/common_types.h"
+
+namespace Core::SaveStateHooks {
+
+/// Small byte writer/reader used by host-side components to describe their state.
+struct Writer {
+    std::vector<u8> data;
+    template <typename T>
+    void Pod(const T& v) {
+        const auto* p = reinterpret_cast<const u8*>(std::addressof(v));
+        data.insert(data.end(), p, p + sizeof(T));
+    }
+};
+
+struct Reader {
+    std::span<const u8> data;
+    std::size_t pos{};
+    bool ok{true};
+    template <typename T>
+    T Pod() {
+        T v{};
+        if (pos + sizeof(T) > data.size()) {
+            ok = false;
+            return v;
+        }
+        std::memcpy(static_cast<void*>(std::addressof(v)), data.data() + pos, sizeof(T));
+        pos += sizeof(T);
+        return v;
+    }
+};
+
+using SaveFn = std::function<void(Writer&)>;
+using LoadFn = std::function<void(Reader&)>;
+
+/// Host-side objects register themselves here (in creation order) so that a state file can carry
+/// the part of their state the game depends on.
+void Register(const std::string& name, const void* owner, SaveFn save, LoadFn load);
+void Unregister(const void* owner);
+
+/// (name, index among objects of that name, data)
+struct Blob {
+    std::string name;
+    u32 index{};
+    std::vector<u8> data;
+};
+std::vector<Blob> SaveAll();
+/// Memory that lives at a different host address than in the run that made the state file.
+void AddRelocation(u64 old_base, u64 new_base, u64 size);
+/// Returns the moved address for a pointer inside a relocated block (or the value unchanged).
+u64 RelocateAddress(u64 address);
+template <typename T>
+void Relocate(T*& pointer) {
+    pointer = reinterpret_cast<T*>(static_cast<uintptr_t>(
+        RelocateAddress(static_cast<u64>(reinterpret_cast<uintptr_t>(pointer)))));
+}
+/// Runs after every component has loaded its part.
+void RegisterPost(const void* owner, std::function<void()> fn);
+
+/// Remarks from components while loading; shown with the load result.
+void Note(const std::string& text);
+/// True once a state file has been loaded into this process.
+bool LoadedFromFile();
+/// Returns a short report.
+std::string LoadAll(const std::vector<Blob>& blobs);
+
+} // namespace Core::SaveStateHooks

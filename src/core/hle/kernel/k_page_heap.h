@@ -18,6 +18,7 @@
 namespace Kernel {
 
 class KPageHeap {
+    friend struct SaveStateAccess;
 public:
     KPageHeap() = default;
 

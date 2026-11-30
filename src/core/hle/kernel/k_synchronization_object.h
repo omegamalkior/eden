@@ -16,6 +16,7 @@ class KThread;
 
 /// Class that represents a Kernel object that a thread can be waiting on
 class KSynchronizationObject : public KAutoObjectWithList {
+    friend struct SaveStateAccess;
     KERNEL_AUTOOBJECT_TRAITS(KSynchronizationObject, KAutoObject);
 
 public:

@@ -6,6 +6,9 @@
 
 #pragma once
 
+#include <cstring>
+#include <memory>
+#include <vector>
 #include <ankerl/unordered_dense.h>
 #include <unordered_map>
 #include <queue>
@@ -193,6 +196,20 @@ public:
     }
 
     void StartDevice(s32 fd, ChannelType type, u32 syncpt);
+
+    /// Save states: registers of a running video device.
+    void SaveStateDevice(s32 fd, std::vector<u8>& out) const {
+        const auto it = devices.find(fd);
+        if (it != devices.end()) {
+            it->second->SaveStateRegs(out);
+        }
+    }
+    void LoadStateDevice(s32 fd, const u8* data, std::size_t size) {
+        const auto it = devices.find(fd);
+        if (it != devices.end()) {
+            it->second->LoadStateRegs(data, size);
+        }
+    }
     void StopDevice(s32 fd, ChannelType type);
 
     void PushEntries(s32 fd, ChCommandHeaderList&& entries) {

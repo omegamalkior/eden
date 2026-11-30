@@ -52,6 +52,7 @@ class KResourceLimit;
 class KSystemResource;
 
 class KPageTableBase {
+    friend struct SaveStateAccess;
     YUZU_NON_COPYABLE(KPageTableBase);
     YUZU_NON_MOVEABLE(KPageTableBase);
 

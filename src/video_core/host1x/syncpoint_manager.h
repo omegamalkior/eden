@@ -26,6 +26,9 @@ public:
         return syncpoints_host[id].load(std::memory_order_acquire);
     }
 
+    /// Save states: force a syncpoint to a value, running whatever waited for it.
+    void SaveStateSet(u32 id, u32 value);
+
     struct RegisteredAction {
         explicit RegisteredAction(u32 expected_value_, std::function<void()>&& action_)
             : expected_value{expected_value_}, action{std::move(action_)} {}

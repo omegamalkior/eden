@@ -129,6 +129,16 @@ struct GPU::Impl {
         sync_request_cv.wait(lck, [this, fence] { return CurrentSyncRequestFence() >= fence; });
     }
 
+    /// Save states: wait until the GPU thread has worked through everything queued so far.
+    bool DrainForSaveState() {
+        const u64 fence = RequestSyncOperation([] {});
+        gpu_thread.TickGPU();
+        std::unique_lock lck{sync_request_mutex};
+        return sync_request_cv.wait_for(lck, std::chrono::milliseconds(2000), [this, fence] {
+            return CurrentSyncRequestFence() >= fence;
+        });
+    }
+
     /// Tick pending requests within the GPU.
     void TickWork() {
         std::unique_lock lck{sync_request_mutex};
@@ -434,6 +444,10 @@ u64 GPU::CurrentSyncRequestFence() const {
 
 void GPU::WaitForSyncOperation(u64 fence) {
     return impl->WaitForSyncOperation(fence);
+}
+
+bool GPU::DrainForSaveState() {
+    return impl->DrainForSaveState();
 }
 
 void GPU::TickWork() {

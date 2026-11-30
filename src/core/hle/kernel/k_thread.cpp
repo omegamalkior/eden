@@ -815,8 +815,22 @@ namespace Kernel {
         }
         ASSERT(this->GetNumKernelWaiters() == 0);
 
+        // Save state support: a runnable thread that is in the middle of a system call is
+        // suspended when the call finishes (see SuspendIfRequested), never part-way through it.
+        if (this->GetStackParameters().is_calling_svc &&
+            this->GetState() == ThreadState::Runnable) {
+            return;
+        }
+
         // Perform the suspend.
         this->UpdateState();
+    }
+
+    void KThread::SuspendIfRequested() {
+        KScopedSchedulerLock sl{m_kernel};
+        if (this->IsSuspendRequested()) {
+            this->TrySuspend();
+        }
     }
 
     void KThread::UpdateState() {

@@ -143,9 +143,16 @@ public:
             throw std::bad_alloc{};
         }
         // Allocate a virtual memory for the backing file map as placeholder
-        backing_base = static_cast<u8*>(pfn_VirtualAlloc2(process, nullptr, backing_size,
+        // Save state support: prefer a fixed address so pointers into guest RAM stay valid
+        // across runs; fall back to any address if it is taken.
+        backing_base = static_cast<u8*>(pfn_VirtualAlloc2(
+            process, reinterpret_cast<void*>(0x0000600000000000ULL), backing_size,
+            MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS, nullptr, 0));
+        if (backing_base == nullptr) {
+            backing_base = static_cast<u8*>(pfn_VirtualAlloc2(process, nullptr, backing_size,
                                                           MEM_RESERVE | MEM_RESERVE_PLACEHOLDER,
                                                           PAGE_NOACCESS, nullptr, 0));
+        }
         if (!backing_base) {
             Release();
             LOG_CRITICAL(HW_Memory, "Failed to reserve {} MiB of virtual memory",
@@ -161,9 +168,14 @@ public:
             throw std::bad_alloc{};
         }
         // Allocate virtual address placeholder
-        virtual_base = static_cast<u8*>(pfn_VirtualAlloc2(process, nullptr, virtual_size,
+        virtual_base = static_cast<u8*>(pfn_VirtualAlloc2(
+            process, reinterpret_cast<void*>(0x0000680000000000ULL), virtual_size,
+            MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS, nullptr, 0));
+        if (virtual_base == nullptr) {
+            virtual_base = static_cast<u8*>(pfn_VirtualAlloc2(process, nullptr, virtual_size,
                                                           MEM_RESERVE | MEM_RESERVE_PLACEHOLDER,
                                                           PAGE_NOACCESS, nullptr, 0));
+        }
         if (!virtual_base) {
             Release();
             LOG_CRITICAL(HW_Memory, "Failed to reserve {} GiB of virtual memory",

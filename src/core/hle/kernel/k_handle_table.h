@@ -24,6 +24,7 @@ namespace Kernel {
 class KernelCore;
 
 class KHandleTable {
+    friend struct SaveStateAccess;
     YUZU_NON_COPYABLE(KHandleTable);
     YUZU_NON_MOVEABLE(KHandleTable);
 

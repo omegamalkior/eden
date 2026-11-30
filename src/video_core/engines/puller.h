@@ -140,6 +140,7 @@ private:
     } regs{};
 
     void ProcessBindMethod(const MethodCall& method_call);
+    void BindEngine(u32 subchannel_id, EngineID engine_id);
     void ProcessFenceActionMethod();
     void ProcessSemaphoreAcquire();
     void ProcessSemaphoreRelease();

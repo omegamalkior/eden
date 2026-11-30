@@ -18,6 +18,7 @@
 namespace Kernel {
 
 class KDynamicPageManager {
+    friend struct SaveStateAccess;
 public:
     class PageBuffer {
     private:

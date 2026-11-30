@@ -9,6 +9,7 @@
 #include <cstring>
 
 #include "common/assert.h"
+#include "core/savestate_hooks.h"
 #include "common/bit_field.h"
 #include "common/common_types.h"
 #include "common/logging.h"
@@ -30,6 +31,13 @@ namespace Service::HID {
 
 NPad::NPad(Core::HID::HIDCore& hid_core_, KernelHelpers::ServiceContext& service_context_)
     : hid_core{hid_core_}, service_context{service_context_}, npad_resource{service_context} {
+    Core::SaveStateHooks::RegisterPost(this, [this] {
+        for (auto& per_aruid : controller_data) {
+            for (auto& controller : per_aruid) {
+                Core::SaveStateHooks::Relocate(controller.shared_memory);
+            }
+        }
+    });
     for (std::size_t aruid_index = 0; aruid_index < AruidIndexMax; ++aruid_index) {
         for (std::size_t i = 0; i < controller_data[aruid_index].size(); ++i) {
             auto& controller = controller_data[aruid_index][i];
@@ -49,6 +57,7 @@ NPad::NPad(Core::HID::HIDCore& hid_core_, KernelHelpers::ServiceContext& service
 }
 
 NPad::~NPad() {
+    Core::SaveStateHooks::Unregister(this);
     for (std::size_t aruid_index = 0; aruid_index < AruidIndexMax; ++aruid_index) {
         for (std::size_t i = 0; i < controller_data[aruid_index].size(); ++i) {
             auto& controller = controller_data[aruid_index][i];

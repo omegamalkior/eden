@@ -5,6 +5,7 @@
 // SPDX-FileCopyrightText: 2021 Skyline Team and Contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <string>
 #include <bit>
 #include <cstdlib>
 #include <cstring>
@@ -18,6 +19,7 @@
 #include "core/hle/service/nvdrv/core/container.h"
 #include "core/hle/service/nvdrv/core/syncpoint_manager.h"
 #include "core/hle/service/nvdrv/devices/ioctl_serialization.h"
+#include "core/savestate_hooks.h"
 #include "core/hle/service/nvdrv/devices/nvhost_ctrl.h"
 #include "video_core/gpu.h"
 #include "video_core/host1x/host1x.h"
@@ -27,9 +29,66 @@ namespace Service::Nvidia::Devices {
 nvhost_ctrl::nvhost_ctrl(Core::System& system_, EventInterface& events_interface_,
                          NvCore::Container& core_)
     : nvdevice{system_}, events_interface{events_interface_}, core{core_},
-      syncpoint_manager{core_.GetSyncpointManager()} {}
+      syncpoint_manager{core_.GetSyncpointManager()} {
+    // Save states: the game holds handles to the events it registered here, so the table of
+    // registered events travels with a state file.
+    Core::SaveStateHooks::Register(
+        "nvctrl_events", this,
+        [this](Core::SaveStateHooks::Writer& w) {
+            auto lock = NvEventsLock();
+            w.Pod(static_cast<u32>(MaxNvEvents));
+            w.Pod(events_mask);
+            for (const auto& event : events) {
+                w.Pod(static_cast<u8>(event.registered ? 1 : 0));
+                w.Pod(static_cast<u64>(reinterpret_cast<uintptr_t>(event.kevent)));
+                w.Pod(event.assigned_syncpt);
+                w.Pod(event.assigned_value);
+            }
+        },
+        [this](Core::SaveStateHooks::Reader& r) {
+            auto lock = NvEventsLock();
+            const u32 count = r.Pod<u32>();
+            const u64 mask = r.Pod<u64>();
+            if (!r.ok || count != MaxNvEvents) {
+                r.ok = false;
+                return;
+            }
+            std::size_t changed = 0;
+            for (auto& event : events) {
+                const bool registered = r.Pod<u8>() != 0;
+                auto* const kevent =
+                    reinterpret_cast<Kernel::KEvent*>(static_cast<uintptr_t>(r.Pod<u64>()));
+                const u32 assigned_syncpt = r.Pod<u32>();
+                const u32 assigned_value = r.Pod<u32>();
+                if (!r.ok) {
+                    return;
+                }
+                if (event.registered != registered || event.kevent != kevent) {
+                    ++changed;
+                }
+                event.registered = registered;
+                event.kevent = registered ? kevent : nullptr;
+                event.status.store(EventState::Available);
+                event.fails = 0;
+                event.assigned_syncpt = assigned_syncpt;
+                event.assigned_value = assigned_value;
+                event.wait_handle = {};
+            }
+            events_mask = mask;
+            // Whatever the game was waiting for through these events counts as finished.
+            for (auto& event : events) {
+                if (event.registered && event.kevent != nullptr) {
+                    event.kevent->Signal();
+                }
+            }
+            if (changed != 0) {
+                Core::SaveStateHooks::Note(std::to_string(changed) + " driver events re-pointed");
+            }
+        });
+}
 
 nvhost_ctrl::~nvhost_ctrl() {
+    Core::SaveStateHooks::Unregister(this);
     for (auto& event : events) {
         if (!event.registered) {
             continue;

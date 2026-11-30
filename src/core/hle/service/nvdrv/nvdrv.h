@@ -103,6 +103,10 @@ private:
     /// Id to use for the next open file descriptor.
     DeviceFD next_fd = 1;
 
+    /// Save states: which device node each open file descriptor belongs to.
+    ankerl::unordered_dense::map<DeviceFD, std::string> fd_names;
+    NvCore::SessionId last_session_id{};
+
     using FilesContainerType = ankerl::unordered_dense::map<DeviceFD, std::shared_ptr<Devices::nvdevice>>;
     /// Mapping of file descriptors to the devices they reference.
     FilesContainerType open_files;

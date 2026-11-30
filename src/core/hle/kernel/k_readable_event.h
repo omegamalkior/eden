@@ -14,6 +14,7 @@ class KernelCore;
 class KEvent;
 
 class KReadableEvent : public KSynchronizationObject {
+    friend struct SaveStateAccess;
     KERNEL_AUTOOBJECT_TRAITS(KReadableEvent, KSynchronizationObject);
 
 public:

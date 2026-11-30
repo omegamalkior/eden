@@ -31,6 +31,7 @@
 #include "core/gpu_dirty_memory_manager.h"
 #include "core/hle/kernel/k_memory_manager.h"
 #include "core/hle/kernel/k_process.h"
+#include "core/hle/kernel/k_save_state.h"
 #include "core/hle/kernel/k_resource_limit.h"
 #include "core/hle/kernel/k_scheduler.h"
 #include "core/hle/kernel/kernel.h"
@@ -383,6 +384,7 @@ struct System::Impl {
     }
 
     void ShutdownMainProcess() {
+        Kernel::SaveStateAccess::Discard();
         SetShuttingDown(true);
 
         // Reset per-game flags

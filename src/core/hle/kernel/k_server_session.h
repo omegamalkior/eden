@@ -31,6 +31,7 @@ class KServerSession final : public KSynchronizationObject,
     KERNEL_AUTOOBJECT_TRAITS(KServerSession, KSynchronizationObject);
 
     friend class ServiceThread;
+    friend struct SaveStateAccess;
 
 public:
     explicit KServerSession(KernelCore& kernel);

@@ -10,12 +10,57 @@
 #include "common/assert.h"
 
 #include "core/hle/service/nvnflinger/buffer_queue_core.h"
+#include "core/savestate_hooks.h"
 
 namespace Service::android {
 
-BufferQueueCore::BufferQueueCore() = default;
+BufferQueueCore::BufferQueueCore() {
+    // Save states: the game remembers which buffers it holds, so a state file carries the
+    // ownership of every slot.
+    Core::SaveStateHooks::Register(
+        "bufferqueue", this,
+        [this](Core::SaveStateHooks::Writer& w) {
+            std::scoped_lock lk{mutex};
+            w.Pod(static_cast<u32>(slots.size()));
+            for (const auto& slot : slots) {
+                w.Pod(static_cast<u32>(slot.buffer_state));
+                w.Pod(static_cast<u8>(slot.request_buffer_called ? 1 : 0));
+                w.Pod(slot.frame_number);
+                w.Pod(static_cast<u8>(slot.graphic_buffer ? 1 : 0));
+            }
+            w.Pod(frame_counter);
+            w.Pod(static_cast<u8>(buffer_has_been_queued ? 1 : 0));
+        },
+        [this](Core::SaveStateHooks::Reader& r) {
+            std::scoped_lock lk{mutex};
+            const u32 count = r.Pod<u32>();
+            for (u32 n = 0; n < count && r.ok; ++n) {
+                const auto state = static_cast<BufferState>(r.Pod<u32>());
+                const bool requested = r.Pod<u8>() != 0;
+                const u64 frame = r.Pod<u64>();
+                r.Pod<u8>();
+                if (n >= slots.size()) {
+                    continue;
+                }
+                auto& slot = slots[n];
+                // Buffers that were on their way to the screen are simply returned to the game.
+                slot.buffer_state =
+                    state == BufferState::Dequeued ? BufferState::Dequeued : BufferState::Free;
+                slot.request_buffer_called = requested;
+                slot.frame_number = frame;
+                slot.acquire_called = false;
+            }
+            frame_counter = r.Pod<u64>();
+            buffer_has_been_queued = r.Pod<u8>() != 0;
+            queue.clear();
+            dequeue_possible.store(true);
+            dequeue_condition.notify_all();
+        });
+}
 
-BufferQueueCore::~BufferQueueCore() = default;
+BufferQueueCore::~BufferQueueCore() {
+    Core::SaveStateHooks::Unregister(this);
+}
 
 void BufferQueueCore::PushHistory(u64 frame_number, s64 queue_time, s64 presentation_time, BufferState state) {
     std::lock_guard lk(buffer_history_mutex);

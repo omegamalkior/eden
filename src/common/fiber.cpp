@@ -6,6 +6,7 @@
 
 #include <thread>
 #include <mutex>
+#include <cstring>
 
 #include "common/assert.h"
 #include "common/fiber.h"
@@ -109,6 +110,58 @@ std::shared_ptr<Fiber> Fiber::ThreadToFiber() {
     fiber->impl->guard.lock();
     fiber->impl->is_thread_fiber = true;
     return fiber;
+}
+
+void Fiber::SaveStackState(std::vector<u8>& out) const {
+    out.clear();
+    const u8* const base = impl->stack_limit;
+    if (base == nullptr || impl->is_thread_fiber) {
+        return;
+    }
+    const u8* const top = base + DEFAULT_STACK_SIZE;
+    const u8* const ctx = reinterpret_cast<const u8*>(impl->context);
+    if (ctx < base || ctx > top) {
+        return;
+    }
+    const u64 ctx_value = static_cast<u64>(reinterpret_cast<uintptr_t>(impl->context));
+    const size_t used = static_cast<size_t>(top - ctx);
+    out.resize(sizeof(u64) + used);
+    std::memcpy(out.data(), &ctx_value, sizeof(u64));
+    if (used > 0) {
+        std::memcpy(out.data() + sizeof(u64), ctx, used);
+    }
+}
+
+bool Fiber::LoadStackState(const std::vector<u8>& in) {
+    if (in.size() < sizeof(u64)) {
+        return false;
+    }
+    u8* const base = impl->stack_limit;
+    if (base == nullptr || impl->is_thread_fiber) {
+        return false;
+    }
+    u64 ctx_value{};
+    std::memcpy(&ctx_value, in.data(), sizeof(u64));
+    u8* const top = base + DEFAULT_STACK_SIZE;
+    u8* const ctx = reinterpret_cast<u8*>(static_cast<uintptr_t>(ctx_value));
+    const size_t used = in.size() - sizeof(u64);
+    if (ctx < base || ctx > top || static_cast<size_t>(top - ctx) != used) {
+        return false;
+    }
+    if (used > 0) {
+        std::memcpy(ctx, in.data() + sizeof(u64), used);
+    }
+    impl->context = reinterpret_cast<boost::context::detail::fcontext_t>(ctx);
+    return true;
+}
+
+bool Fiber::GetStackRange(uintptr_t& base, uintptr_t& top) const {
+    if (impl->stack_limit == nullptr || impl->is_thread_fiber) {
+        return false;
+    }
+    base = reinterpret_cast<uintptr_t>(impl->stack_limit);
+    top = base + DEFAULT_STACK_SIZE;
+    return true;
 }
 
 } // namespace Common

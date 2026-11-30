@@ -2,6 +2,9 @@
 // SPDX-FileCopyrightText: 2021 Skyline Team and Contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <array>
+#include <string>
+#include <vector>
 #include <utility>
 
 #include <fmt/ranges.h>
@@ -20,6 +23,8 @@
 #include "core/hle/service/nvdrv/devices/nvhost_nvjpg.h"
 #include "core/hle/service/nvdrv/devices/nvhost_vic.h"
 #include "core/hle/service/nvdrv/devices/nvmap.h"
+#include "core/savestate_hooks.h"
+#include "video_core/host1x/host1x.h"
 #include "core/hle/service/nvdrv/nvdrv.h"
 #include "core/hle/service/nvdrv/nvdrv_interface.h"
 #include "core/hle/service/nvdrv/nvmemp.h"
@@ -103,9 +108,126 @@ Module::Module(Core::System& system)
         auto device = std::make_shared<Devices::nvhost_vic>(system, container);
         return open_files.emplace(fd, std::move(device)).first;
     };
+
+    // Save states: the game refers to its graphics devices by file descriptor number, so the
+    // table of open descriptors travels with a state file. Devices the state has but this run
+    // does not (video decoders, mostly) are opened again under the same number; ones only this
+    // run has are closed.
+    Core::SaveStateHooks::Register(
+        "nvdrv_fds", this,
+        [this, &system](Core::SaveStateHooks::Writer& w) {
+            w.Pod(static_cast<s32>(next_fd));
+            w.Pod(static_cast<u32>(open_files.size()));
+            for (auto& entry : open_files) {
+                const DeviceFD fd = entry.first;
+                const auto name_it = fd_names.find(fd);
+                const std::string name = name_it != fd_names.end() ? name_it->second : "";
+                std::array<u32, 4> fields{};
+                entry.second->SaveStateFields(fields, false);
+                w.Pod(static_cast<s32>(fd));
+                w.Pod(static_cast<u32>(name.size()));
+                w.data.insert(w.data.end(), name.begin(), name.end());
+                w.Pod(fields);
+                std::vector<u8> regs;
+                system.Host1x().SaveStateDevice(fd, regs);
+                w.Pod(static_cast<u32>(regs.size()));
+                w.data.insert(w.data.end(), regs.begin(), regs.end());
+            }
+        },
+        [this, &system](Core::SaveStateHooks::Reader& r) {
+            struct Saved {
+                std::string name;
+                std::array<u32, 4> fields{};
+                std::vector<u8> regs;
+            };
+            const s32 saved_next = r.Pod<s32>();
+            const u32 count = r.Pod<u32>();
+            if (!r.ok || count > 4096) {
+                r.ok = false;
+                return;
+            }
+            ankerl::unordered_dense::map<DeviceFD, Saved> saved;
+            for (u32 n = 0; n < count; ++n) {
+                const DeviceFD fd = r.Pod<s32>();
+                const u32 len = r.Pod<u32>();
+                if (!r.ok || len > 256 || r.pos + len > r.data.size()) {
+                    r.ok = false;
+                    return;
+                }
+                Saved e;
+                e.name.assign(reinterpret_cast<const char*>(r.data.data() + r.pos), len);
+                r.pos += len;
+                e.fields = r.Pod<std::array<u32, 4>>();
+                const u32 regs_size = r.Pod<u32>();
+                if (!r.ok || regs_size > (1U << 20) || r.pos + regs_size > r.data.size()) {
+                    r.ok = false;
+                    return;
+                }
+                e.regs.assign(r.data.data() + r.pos, r.data.data() + r.pos + regs_size);
+                r.pos += regs_size;
+                saved.emplace(fd, std::move(e));
+            }
+            if (!r.ok) {
+                return;
+            }
+            const auto is_video = [](const std::string& name) {
+                return name.find("nvdec") != std::string::npos ||
+                       name.find("vic") != std::string::npos ||
+                       name.find("nvjpg") != std::string::npos;
+            };
+            // Close what the state does not have, and video devices in any case (their decoder
+            // belongs to a different stream).
+            std::vector<DeviceFD> to_close;
+            for (auto& entry : open_files) {
+                const auto name_it = fd_names.find(entry.first);
+                const std::string name = name_it != fd_names.end() ? name_it->second : "";
+                const auto it = saved.find(entry.first);
+                if (it == saved.end() || it->second.name != name || is_video(name)) {
+                    to_close.push_back(entry.first);
+                }
+            }
+            for (const DeviceFD fd : to_close) {
+                const auto itr = open_files.find(fd);
+                itr->second->OnClose(fd);
+                open_files.erase(itr);
+                fd_names.erase(fd);
+            }
+            std::size_t opened = 0;
+            std::size_t missing = 0;
+            for (auto& [fd, e] : saved) {
+                if (open_files.find(fd) != open_files.end()) {
+                    continue;
+                }
+                const auto builder = builders.find(e.name);
+                if (builder == builders.end() || !is_video(e.name)) {
+                    // Only video devices can be brought back from nothing.
+                    ++missing;
+                    continue;
+                }
+                auto device = builder->second(fd)->second;
+                device->SaveStateFields(e.fields, true);
+                fd_names[fd] = e.name;
+                device->OnOpen(last_session_id, fd);
+                if (!e.regs.empty()) {
+                    system.Host1x().LoadStateDevice(fd, e.regs.data(), e.regs.size());
+                }
+                ++opened;
+            }
+            next_fd = saved_next;
+            if (!to_close.empty() || opened != 0 || missing != 0) {
+                std::string note = "devices: " + std::to_string(to_close.size()) + " closed, " +
+                                   std::to_string(opened) + " reopened";
+                if (missing != 0) {
+                    note += ", " + std::to_string(missing) + " could not be restored";
+                }
+                Core::SaveStateHooks::Note(note);
+            }
+        });
 }
 
-Module::~Module() {}
+Module::~Module() {
+    Core::SaveStateHooks::Unregister(this);
+}
 
 NvResult Module::VerifyFD(DeviceFD fd) const {
     if (fd < 0) {
@@ -131,6 +253,8 @@ DeviceFD Module::Open(const std::string& device_name, NvCore::SessionId session_
     const DeviceFD fd = next_fd++;
     auto& builder = it->second;
     auto device = builder(fd)->second;
+    fd_names[fd] = device_name;
+    last_session_id = session_id;
 
     device->OnOpen(session_id, fd);
 
@@ -204,6 +328,7 @@ NvResult Module::Close(DeviceFD fd) {
     itr->second->OnClose(fd);
 
     open_files.erase(itr);
+    fd_names.erase(fd);
 
     return NvResult::Success;
 }

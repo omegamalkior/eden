@@ -96,6 +96,8 @@ public:
  */
 
 class MaxwellDMA final : public EngineInterface {
+    friend class Puller; // save states read and restore the registers
+
 public:
     struct PackedGPUVAddr {
         u32 upper;

@@ -297,6 +297,10 @@ add_library(core STATIC
     hle/kernel/k_readable_event.h
     hle/kernel/k_resource_limit.cpp
     hle/kernel/k_resource_limit.h
+    hle/kernel/k_save_state.cpp
+    savestate_hooks.cpp
+    savestate_hooks.h
+    hle/kernel/k_save_state.h
     hle/kernel/k_scheduler.cpp
     hle/kernel/k_scheduler.h
     hle/kernel/k_scheduler_lock.h

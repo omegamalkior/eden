@@ -138,6 +138,36 @@ public:
         return virt_start;
     }
 
+    /// Save states: write/read the allocation bookkeeping.
+    template <typename W>
+    void SaveState(W& w) {
+        std::scoped_lock lock(this->block_mutex);
+        w.Pod(static_cast<u64>(this->blocks.size()));
+        for (const auto& block : this->blocks) {
+            w.Pod(block.virt);
+            w.Pod(static_cast<u8>(block.phys ? 1 : 0));
+        }
+        w.Pod(current_linear_alloc_end);
+    }
+
+    template <typename R>
+    void LoadState(R& r) {
+        std::scoped_lock lock(this->block_mutex);
+        const u64 count = r.template Pod<u64>();
+        if (!r.ok || count > (1ULL << 24)) {
+            r.ok = false;
+            return;
+        }
+        this->blocks.clear();
+        for (u64 n = 0; n < count; ++n) {
+            typename Base::Block block;
+            block.virt = r.template Pod<VaType>();
+            block.phys = r.template Pod<u8>() != 0;
+            this->blocks.push_back(block);
+        }
+        current_linear_alloc_end = r.template Pod<VaType>();
+    }
+
 private:
     /// The base VA of the allocator, no allocations will be below this
     VaType virt_start;

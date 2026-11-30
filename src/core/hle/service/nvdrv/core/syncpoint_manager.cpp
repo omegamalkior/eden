@@ -4,11 +4,48 @@
 
 #include "common/assert.h"
 #include "core/hle/service/nvdrv/core/syncpoint_manager.h"
+#include "core/savestate_hooks.h"
 #include "video_core/host1x/host1x.h"
 
 namespace Service::Nvidia::NvCore {
 
 SyncpointManager::SyncpointManager(Tegra::Host1x::Host1x& host1x_) : host1x{host1x_} {
+    // Save states: the game holds fence values, so the counters travel with a state file.
+    Core::SaveStateHooks::Register(
+        "syncpoints", this,
+        [this](Core::SaveStateHooks::Writer& w) {
+            std::scoped_lock lk{reservation_lock};
+            for (u32 id = 0; id < SyncpointCount; ++id) {
+                const auto& sp = syncpoints[id];
+                w.Pod(static_cast<u8>(sp.reserved ? 1 : 0));
+                w.Pod(static_cast<u8>(sp.interface_managed ? 1 : 0));
+                w.Pod(sp.counter_min.load());
+                w.Pod(sp.counter_max.load());
+                w.Pod(host1x.GetSyncpointManager().GetGuestSyncpointValue(id));
+            }
+        },
+        [this](Core::SaveStateHooks::Reader& r) {
+            std::scoped_lock lk{reservation_lock};
+            for (u32 id = 0; id < SyncpointCount && r.ok; ++id) {
+                auto& sp = syncpoints[id];
+                const bool reserved = r.Pod<u8>() != 0;
+                const bool interface_managed = r.Pod<u8>() != 0;
+                const u32 counter_min = r.Pod<u32>();
+                const u32 counter_max = r.Pod<u32>();
+                const u32 guest = r.Pod<u32>();
+                if (!r.ok) {
+                    break;
+                }
+                sp.reserved = reserved;
+                sp.interface_managed = interface_managed;
+                // Work that was still queued when the state was saved counts as finished.
+                const u32 target = reserved && counter_max > guest ? counter_max : guest;
+                sp.counter_min.store(reserved && counter_min != 0 ? target : counter_min);
+                sp.counter_max.store(counter_max);
+                host1x.GetSyncpointManager().SaveStateSet(id, target);
+            }
+        });
+
     constexpr u32 VBlank0SyncpointId{26};
     constexpr u32 VBlank1SyncpointId{27};
 
@@ -25,7 +62,9 @@ SyncpointManager::SyncpointManager(Tegra::Host1x::Host1x& host1x_) : host1x{host
     }
 }
 
-SyncpointManager::~SyncpointManager() = default;
+SyncpointManager::~SyncpointManager() {
+    Core::SaveStateHooks::Unregister(this);
+}
 
 u32 SyncpointManager::ReserveSyncpoint(u32 id, bool client_managed) {
     auto& syncpoint = syncpoints.at(id);

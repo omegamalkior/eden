@@ -159,6 +159,18 @@ private:
 
     [[nodiscard]] bool FreeMappingLocked(u64 offset) noexcept;
 
+    /// Save states: every mapped piece of the GPU address space, described by nvmap handle.
+    struct SaveStatePiece {
+        u64 gpu_addr;
+        u64 size;
+        u64 offset;
+        u32 handle;
+        u32 kind;
+        u8 type;
+        u8 big;
+    };
+    std::vector<SaveStatePiece> SaveStateBuildPieces();
+
     Module& module;
 
     NvCore::Container& container;

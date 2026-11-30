@@ -4,6 +4,9 @@
 // SPDX-FileCopyrightText: 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <functional>
+#include <vector>
+
 #include "video_core/host1x/syncpoint_manager.h"
 
 namespace Tegra {
@@ -55,6 +58,30 @@ void SyncpointManager::DeregisterGuestAction(u32 syncpoint_id, const ActionHandl
 
 void SyncpointManager::DeregisterHostAction(u32 syncpoint_id, const ActionHandle& handle) {
     DeregisterAction(host_action_storage[syncpoint_id], handle);
+}
+
+void SyncpointManager::SaveStateSet(u32 id, u32 value) {
+    std::vector<std::function<void()>> ready;
+    {
+        std::scoped_lock lk(guard);
+        syncpoints_guest[id].store(value, std::memory_order_release);
+        syncpoints_host[id].store(value, std::memory_order_release);
+        for (auto* storage : {&guest_action_storage[id], &host_action_storage[id]}) {
+            for (auto it = storage->begin(); it != storage->end();) {
+                if (it->expected_value <= value) {
+                    ready.push_back(std::move(it->action));
+                    it = storage->erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        }
+    }
+    for (auto& action : ready) {
+        action();
+    }
+    wait_guest_cv.notify_all();
+    wait_host_cv.notify_all();
 }
 
 void SyncpointManager::IncrementGuest(u32 syncpoint_id) {

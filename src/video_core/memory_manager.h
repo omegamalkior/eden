@@ -134,6 +134,18 @@ public:
     GPUVAddr MapSparse(GPUVAddr gpu_addr, std::size_t size, bool is_big_pages = true);
     void Unmap(GPUVAddr gpu_addr, std::size_t size);
 
+    /// Save states: a flat description of everything mapped in this address space.
+    struct SaveStateRun {
+        u64 gpu_addr;
+        u64 size;
+        u64 dev_addr;
+        u32 kind;
+        u8 type; // 1 = reserved (sparse), 2 = mapped
+        u8 big;
+    };
+    void SaveStateExport(std::vector<SaveStateRun>& out) const;
+    void SaveStateClear();
+
     void FlushRegion(GPUVAddr gpu_addr, size_t size,
                      VideoCommon::CacheType which = VideoCommon::CacheType::All) const;
 

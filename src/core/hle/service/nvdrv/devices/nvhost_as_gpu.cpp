@@ -5,7 +5,11 @@
 // SPDX-FileCopyrightText: 2021 Skyline Team and Contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
 #include <cstring>
+#include <map>
+#include <string>
+#include <vector>
 #include <utility>
 
 #include "common/alignment.h"
@@ -17,6 +21,7 @@
 #include "core/hle/service/nvdrv/core/nvmap.h"
 #include "core/hle/service/nvdrv/devices/ioctl_serialization.h"
 #include "core/hle/service/nvdrv/devices/nvhost_as_gpu.h"
+#include "core/savestate_hooks.h"
 #include "core/hle/service/nvdrv/devices/nvhost_gpu.h"
 #include "core/hle/service/nvdrv/nvdrv.h"
 #include "video_core/control/channel_state.h"
@@ -28,9 +33,233 @@ namespace Service::Nvidia::Devices {
 
 nvhost_as_gpu::nvhost_as_gpu(Core::System& system_, Module& module_, NvCore::Container& core)
     : nvdevice{system_}, module{module_}, container{core}, nvmap{core.GetNvMapFile()}, vm{},
-      gmmu{} {}
+      gmmu{} {
+    // Save states: the game's view of graphics memory (which address shows which handle) travels
+    // with a state file and is rebuilt when the file is loaded.
+    Core::SaveStateHooks::Register(
+        "as_gpu", this,
+        [this](Core::SaveStateHooks::Writer& w) {
+            std::scoped_lock lock(mutex);
+            const bool ready = vm.initialised && gmmu && vm.big_page_allocator &&
+                               vm.small_page_allocator;
+            w.Pod(static_cast<u8>(ready ? 1 : 0));
+            if (!ready) {
+                return;
+            }
+            w.Pod(vm.big_page_size);
+            w.Pod(vm.big_page_size_bits);
+            w.Pod(vm.va_range_start);
+            w.Pod(vm.va_range_split);
+            w.Pod(vm.va_range_end);
+            vm.big_page_allocator->SaveState(w);
+            vm.small_page_allocator->SaveState(w);
+            w.Pod(static_cast<u32>(allocation_map.size()));
+            for (const auto& [key, a] : allocation_map) {
+                w.Pod(key);
+                w.Pod(a.size);
+                w.Pod(a.page_size);
+                w.Pod(static_cast<u8>(a.sparse ? 1 : 0));
+                w.Pod(static_cast<u8>(a.big_pages ? 1 : 0));
+                w.Pod(static_cast<u32>(a.mappings.size()));
+                for (const u64 m : a.mappings) {
+                    w.Pod(m);
+                }
+            }
+            w.Pod(static_cast<u32>(mapping_map.size()));
+            for (const auto& [key, m] : mapping_map) {
+                w.Pod(key);
+                w.Pod(static_cast<u32>(m.handle));
+                w.Pod(m.offset);
+                w.Pod(m.size);
+                w.Pod(static_cast<u8>(m.fixed ? 1 : 0));
+                w.Pod(static_cast<u8>(m.big_page ? 1 : 0));
+                w.Pod(static_cast<u8>(m.sparse_alloc ? 1 : 0));
+                const u64 base = static_cast<u64>(nvmap.GetHandleAddress(m.handle));
+                w.Pod(static_cast<u64>(m.ptr) - base);
+            }
+            w.Pod(static_cast<u32>(map_buffer_offsets.size()));
+            for (const auto offset : map_buffer_offsets) {
+                w.Pod(static_cast<s64>(offset));
+            }
+            const std::vector<SaveStatePiece> pieces = SaveStateBuildPieces();
+            w.Pod(static_cast<u32>(pieces.size()));
+            for (const auto& piece : pieces) {
+                w.Pod(piece.gpu_addr);
+                w.Pod(piece.size);
+                w.Pod(piece.offset);
+                w.Pod(piece.handle);
+                w.Pod(piece.kind);
+                w.Pod(piece.type);
+                w.Pod(piece.big);
+            }
+        },
+        [this](Core::SaveStateHooks::Reader& r) {
+            std::scoped_lock lock(mutex);
+            const bool ready = r.Pod<u8>() != 0;
+            if (!ready || !r.ok || !vm.initialised || !gmmu || !vm.big_page_allocator ||
+                !vm.small_page_allocator) {
+                return;
+            }
+            vm.big_page_size = r.Pod<u32>();
+            vm.big_page_size_bits = r.Pod<u32>();
+            vm.va_range_start = r.Pod<u64>();
+            vm.va_range_split = r.Pod<u64>();
+            vm.va_range_end = r.Pod<u64>();
+            vm.big_page_allocator->LoadState(r);
+            vm.small_page_allocator->LoadState(r);
+            if (!r.ok) {
+                return;
+            }
+            allocation_map.clear();
+            const u32 alloc_count = r.Pod<u32>();
+            for (u32 n = 0; n < alloc_count && r.ok; ++n) {
+                const u64 key = r.Pod<u64>();
+                Allocation a{};
+                a.size = r.Pod<u64>();
+                a.page_size = r.Pod<u32>();
+                a.sparse = r.Pod<u8>() != 0;
+                a.big_pages = r.Pod<u8>() != 0;
+                const u32 mappings = r.Pod<u32>();
+                for (u32 k = 0; k < mappings && r.ok; ++k) {
+                    a.mappings.push_back(r.Pod<u64>());
+                }
+                allocation_map.insert_or_assign(key, std::move(a));
+            }
+            mapping_map.clear();
+            const u32 map_count = r.Pod<u32>();
+            for (u32 n = 0; n < map_count && r.ok; ++n) {
+                const u64 key = r.Pod<u64>();
+                const u32 handle = r.Pod<u32>();
+                const u64 offset = r.Pod<u64>();
+                const u64 size = r.Pod<u64>();
+                const bool fixed = r.Pod<u8>() != 0;
+                const bool big_page = r.Pod<u8>() != 0;
+                const bool sparse_alloc = r.Pod<u8>() != 0;
+                const u64 rel = r.Pod<u64>();
+                const u64 base = static_cast<u64>(nvmap.GetHandleAddress(handle));
+                mapping_map.insert_or_assign(
+                    key, Mapping(handle, static_cast<DAddr>(base + rel), offset, size, fixed,
+                                 big_page, sparse_alloc));
+            }
+            map_buffer_offsets.clear();
+            const u32 offset_count = r.Pod<u32>();
+            for (u32 n = 0; n < offset_count && r.ok; ++n) {
+                map_buffer_offsets.insert(r.Pod<s64>());
+            }
+            if (!r.ok) {
+                return;
+            }
+            // Only the differences between what is mapped now and what the state had are
+            // applied, so a load inside the same run leaves the graphics memory map alone.
+            const u32 piece_count = r.Pod<u32>();
+            std::vector<SaveStatePiece> wanted;
+            for (u32 n = 0; n < piece_count && r.ok; ++n) {
+                SaveStatePiece p{};
+                p.gpu_addr = r.Pod<u64>();
+                p.size = r.Pod<u64>();
+                p.offset = r.Pod<u64>();
+                p.handle = r.Pod<u32>();
+                p.kind = r.Pod<u32>();
+                p.type = r.Pod<u8>();
+                p.big = r.Pod<u8>();
+                wanted.push_back(p);
+            }
+            if (!r.ok) {
+                return;
+            }
+            const std::vector<SaveStatePiece> current = SaveStateBuildPieces();
+            const auto same = [](const SaveStatePiece& a, const SaveStatePiece& b) {
+                return a.gpu_addr == b.gpu_addr && a.size == b.size && a.offset == b.offset &&
+                       a.handle == b.handle && a.kind == b.kind && a.type == b.type &&
+                       a.big == b.big;
+            };
+            using Key = std::pair<u64, u8>;
+            std::map<Key, const SaveStatePiece*> current_index;
+            std::map<Key, const SaveStatePiece*> wanted_index;
+            for (const auto& p : current) {
+                current_index.emplace(Key{p.gpu_addr, p.big}, std::addressof(p));
+            }
+            for (const auto& p : wanted) {
+                wanted_index.emplace(Key{p.gpu_addr, p.big}, std::addressof(p));
+            }
+            const auto in_index = [&same](const std::map<Key, const SaveStatePiece*>& index,
+                                          const SaveStatePiece& p) {
+                const auto it = index.find(Key{p.gpu_addr, p.big});
+                return it != index.end() && same(*it->second, p);
+            };
+            std::size_t unmapped = 0;
+            std::size_t mapped = 0;
+            for (const auto& p : current) {
+                if (!in_index(wanted_index, p)) {
+                    gmmu->Unmap(p.gpu_addr, p.size);
+                    ++unmapped;
+                }
+            }
+            for (const auto& p : wanted) {
+                if (in_index(current_index, p)) {
+                    continue;
+                }
+                if (p.type == 1) {
+                    gmmu->MapSparse(p.gpu_addr, p.size, p.big != 0);
+                    ++mapped;
+                } else if (p.type == 2) {
+                    u64 dev = p.offset;
+                    if (p.handle != 0) {
+                        const u64 base = static_cast<u64>(nvmap.GetHandleAddress(p.handle));
+                        if (base == 0) {
+                            continue;
+                        }
+                        dev = base + p.offset;
+                    }
+                    gmmu->Map(p.gpu_addr, static_cast<DAddr>(dev), p.size,
+                              static_cast<Tegra::PTEKind>(p.kind), p.big != 0);
+                    ++mapped;
+                }
+            }
+            Core::SaveStateHooks::Note("graphics map: " + std::to_string(unmapped) +
+                                       " removed, " + std::to_string(mapped) + " set");
+        });
+}
 
-nvhost_as_gpu::~nvhost_as_gpu() = default;
+nvhost_as_gpu::~nvhost_as_gpu() {
+    Core::SaveStateHooks::Unregister(this);
+}
+
+std::vector<nvhost_as_gpu::SaveStatePiece> nvhost_as_gpu::SaveStateBuildPieces() {
+    std::vector<Tegra::MemoryManager::SaveStateRun> runs;
+    gmmu->SaveStateExport(runs);
+    // Describe every mapped piece by handle, as device addresses change between runs.
+    std::vector<SaveStatePiece> pieces;
+    for (const auto& run : runs) {
+        if (run.type != 2) {
+            pieces.push_back(SaveStatePiece{run.gpu_addr, run.size, 0, 0, run.kind, run.type,
+                                   run.big});
+            continue;
+        }
+        u64 done = 0;
+        while (done < run.size) {
+            u32 id = 0;
+            u64 offset = 0;
+            u64 remaining = 0;
+            u64 part = run.size - done;
+            if (nvmap.SaveStateFindHandle(static_cast<DAddr>(run.dev_addr + done), id,
+                                          offset, remaining)) {
+                part = (std::min)(part, remaining);
+                const u64 unit = run.big ? vm.big_page_size : VM::YUZU_PAGESIZE;
+                if (part < unit) {
+                    part = unit;
+                }
+            } else {
+                id = 0;
+                offset = run.dev_addr + done;
+            }
+            pieces.push_back(SaveStatePiece{run.gpu_addr + done, part, offset, id, run.kind,
+                                   run.type, run.big});
+            done += part;
+        }
+    }
+    return pieces;
+}
 
 NvResult nvhost_as_gpu::Ioctl1(DeviceFD fd, Ioctl command, std::span<const u8> input,
                                std::span<u8> output) {
