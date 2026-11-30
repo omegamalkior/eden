@@ -2185,8 +2185,17 @@ bool SaveStateAccess::SaveToFile(Core::System& system, const std::string& path,
         return std::string("writing the state file failed");
     }
     f.close();
+    // A freshly written file is often held open for a moment by a virus scanner or the search
+    // indexer, which makes replacing the old file fail; keep trying for a while.
     std::error_code ec;
-    std::filesystem::rename(temp_path, path, ec);
+    for (int attempt = 0; attempt < 40; ++attempt) {
+        ec.clear();
+        std::filesystem::rename(temp_path, path, ec);
+        if (!ec) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    }
     if (ec) {
         return "could not replace the state file: " + ec.message();
     }
