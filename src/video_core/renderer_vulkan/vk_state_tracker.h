@@ -290,7 +290,21 @@ public:
 
     void ChangeChannel(Tegra::Control::ChannelState& channel_state);
 
+    /// Stops pointing at a channel that is being released (its engines are about to be freed).
+    void ForgetChannel(s32 channel_id) {
+        if (channel_id == bound_channel_id) {
+            flags = &default_flags;
+            bound_channel_id = -1;
+        }
+    }
+
     void InvalidateState();
+
+    /// Stops pointing at any channel (used at shutdown, when channels may already be freed).
+    void ForgetAllChannels() {
+        flags = &default_flags;
+        bound_channel_id = -1;
+    }
 
 private:
     static constexpr auto INVALID_TOPOLOGY = static_cast<Maxwell::PrimitiveTopology>(~0u);
@@ -308,6 +322,7 @@ private:
     };
 
     Tegra::Engines::Maxwell3D::DirtyState::Flags* flags;
+    s32 bound_channel_id = -1;
     Tegra::Engines::Maxwell3D::DirtyState::Flags default_flags;
     Tegra::Engines::Maxwell3D::DirtyState::Flags invalidation_flags;
     Maxwell::PrimitiveTopology current_topology = INVALID_TOPOLOGY;

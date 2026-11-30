@@ -171,6 +171,7 @@ try
 }
 
 RendererVulkan::~RendererVulkan() {
+    rasterizer.DetachChannels();
     scheduler.RegisterOnSubmit([] {});
     scheduler.Finish();
     {

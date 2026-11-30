@@ -259,6 +259,7 @@ void StateTracker::SetupTables(Tegra::Control::ChannelState& channel_state) {
 
 void StateTracker::ChangeChannel(Tegra::Control::ChannelState& channel_state) {
     flags = &channel_state.maxwell_3d->dirty.flags;
+    bound_channel_id = channel_state.bind_id;
 }
 
 void StateTracker::InvalidateState() {

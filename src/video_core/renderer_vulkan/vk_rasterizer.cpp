@@ -1870,7 +1870,12 @@ void RasterizerVulkan::BindChannel(Tegra::Control::ChannelState& channel) {
     state_tracker.InvalidateState();
 }
 
+void RasterizerVulkan::DetachChannels() {
+    state_tracker.ForgetAllChannels();
+}
+
 void RasterizerVulkan::ReleaseChannel(s32 channel_id) {
+    state_tracker.ForgetChannel(channel_id);
     EraseChannel(channel_id);
     {
         std::scoped_lock lock{buffer_cache.mutex, texture_cache.mutex};

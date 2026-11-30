@@ -7,6 +7,10 @@
 #include <numbers>
 #include <ranges>
 
+#include <new>
+#include <type_traits>
+
+#include "core/savestate_hooks.h"
 #include "audio_core/adsp/apps/audio_renderer/command_list_processor.h"
 #include "audio_core/renderer/command/effect/reverb.h"
 #include <ranges>
@@ -461,9 +465,15 @@ void ReverbCommand::Process(const AudioRenderer::CommandListProcessor& processor
     auto state_{reinterpret_cast<ReverbInfo::State*>(state)};
 
     if (effect_enabled) {
-        if (parameter.state == ReverbInfo::ParameterState::Updating) {
+        const bool reinit = Core::SaveStateHooks::FirstUseSinceLoad(state_);
+        if (reinit) {
+            // The restored memory holds another run's state, including its delay line buffers
+            // (host heap pointers). Start from a fresh state without freeing those.
+            new (static_cast<void*>(state_)) std::remove_pointer_t<decltype(state_)>();
+        }
+        if (!reinit && parameter.state == ReverbInfo::ParameterState::Updating) {
             UpdateReverbEffectParameter(parameter, *state_);
-        } else if (parameter.state == ReverbInfo::ParameterState::Initialized) {
+        } else if (reinit || parameter.state == ReverbInfo::ParameterState::Initialized) {
             InitializeReverbEffect(parameter, *state_, workbuffer, long_size_pre_delay_supported);
         }
     }

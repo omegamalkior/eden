@@ -30,7 +30,11 @@ void GlobalSchedulerContext::AddThread(KThread* thread) noexcept {
 /// @brief Removes a thread from the scheduler
 void GlobalSchedulerContext::RemoveThread(KThread* thread) noexcept {
     std::scoped_lock lock{m_global_list_guard};
-    m_thread_list.erase(std::ranges::find(m_thread_list, thread));
+    // After a save state load the list comes from the run that made the state, so a live thread
+    // may be missing from it; erasing end() would corrupt memory.
+    if (const auto it = std::ranges::find(m_thread_list, thread); it != m_thread_list.end()) {
+        m_thread_list.erase(it);
+    }
 }
 
 /// @brief Rotates the scheduling queues of threads at a preemption priority

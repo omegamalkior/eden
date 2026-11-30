@@ -440,8 +440,13 @@ static LONG WINAPI SaveStateCrashFilter(EXCEPTION_POINTERS* info) {
     const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
     const std::uintptr_t image_size = nt->OptionalHeader.SizeOfImage;
     const auto fault = reinterpret_cast<std::uintptr_t>(info->ExceptionRecord->ExceptionAddress);
-    // Only faults inside the emulator's own code (not recompiled game code), first few only.
-    if (fault < base || fault >= base + image_size || InterlockedIncrement(&entered) > 4) {
+    // Only faults inside loaded modules (not recompiled game code, whose faults are normal),
+    // first few only.
+    HMODULE fault_module = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCWSTR>(fault), &fault_module) ||
+        InterlockedIncrement(&entered) > 4) {
         return EXCEPTION_CONTINUE_SEARCH;
     }
     char text[8192];

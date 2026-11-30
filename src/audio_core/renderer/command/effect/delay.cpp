@@ -1,6 +1,10 @@
 // SPDX-FileCopyrightText: Copyright 2022 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <new>
+#include <type_traits>
+
+#include "core/savestate_hooks.h"
 #include "audio_core/adsp/apps/audio_renderer/command_list_processor.h"
 #include "audio_core/renderer/command/effect/delay.h"
 
@@ -221,9 +225,15 @@ void DelayCommand::Process(const AudioRenderer::CommandListProcessor& processor)
     auto state_{reinterpret_cast<DelayInfo::State*>(state)};
 
     if (effect_enabled) {
-        if (parameter.state == DelayInfo::ParameterState::Updating) {
+        const bool reinit = Core::SaveStateHooks::FirstUseSinceLoad(state_);
+        if (reinit) {
+            // The restored memory holds another run's state, including its delay line buffers
+            // (host heap pointers). Start from a fresh state without freeing those.
+            new (static_cast<void*>(state_)) std::remove_pointer_t<decltype(state_)>();
+        }
+        if (!reinit && parameter.state == DelayInfo::ParameterState::Updating) {
             SetDelayEffectParameter(parameter, *state_);
-        } else if (parameter.state == DelayInfo::ParameterState::Initialized) {
+        } else if (reinit || parameter.state == DelayInfo::ParameterState::Initialized) {
             InitializeDelayEffect(parameter, *state_, workbuffer);
         }
     }

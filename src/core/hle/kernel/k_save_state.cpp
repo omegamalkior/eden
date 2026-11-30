@@ -1181,6 +1181,9 @@ bool SaveStateAccess::LoadImpl(Core::System& system, std::string& message) {
     std::size_t stack_failures = 0;
     std::size_t rebuilt_threads = 0;
     std::size_t rewound_calls = 0;
+    std::size_t phantom_retired = 0;
+    std::size_t phantom_runnable = 0;
+    std::size_t threads_relisted = 0;
     if (!rebuild) {
         for (const auto& ts : snap.threads) {
             KThread* const thread = ts.thread;
@@ -1392,6 +1395,66 @@ bool SaveStateAccess::LoadImpl(Core::System& system, std::string& message) {
             ++rebuilt_threads;
         }
 
+        // Service-side threads that only exist in the save state: their host thread belonged to
+        // the run that made the state, so nothing will ever run them again. Left as they are
+        // they keep that run's host pointers (wait queue, lock, condition variable), and closing
+        // the services at shutdown wakes them through those pointers. Retire them: terminated,
+        // no wait queue, fresh lock and condition variable, out of the scheduler's thread list.
+        {
+            std::unordered_set<KThread*> kept_set;
+            for (const auto& entry : kept_threads) {
+                kept_set.insert(reinterpret_cast<KThread*>(entry.first));
+            }
+            auto& thread_list = kernel.GlobalSchedulerContext().m_thread_list;
+            for (KThread* thread : restored_threads) {
+                if ((thread->GetOwnerProcess() == app && !thread->IsDummyThread()) ||
+                    kept_set.contains(thread)) {
+                    continue;
+                }
+                const ThreadState raw = thread->m_thread_state.load();
+                const ThreadState base = raw & ThreadState::Mask;
+                if (base == ThreadState::Terminated) {
+                    continue;
+                }
+                if (base == ThreadState::Runnable &&
+                    (raw & ThreadState::SuspendFlagMask) == ThreadState{}) {
+                    // Still queued for a core; pulling it out of the queue is not safe here.
+                    ++phantom_runnable;
+                    continue;
+                }
+                thread->m_thread_state.store(ThreadState::Terminated);
+                thread->m_wait_queue = nullptr;
+                thread->m_signaled = true;
+                new (static_cast<void*>(std::addressof(thread->m_host_context)))
+                    std::shared_ptr<Common::Fiber>();
+                new (static_cast<void*>(std::addressof(thread->m_wait_objects_for_debugging)))
+                    std::vector<KSynchronizationObject*>();
+                new (static_cast<void*>(std::addressof(thread->m_dummy_thread_mutex))) std::mutex();
+                new (static_cast<void*>(std::addressof(thread->m_dummy_thread_cv)))
+                    std::condition_variable();
+                thread->m_dummy_thread_runnable = true;
+                thread_list.erase(std::remove(thread_list.begin(), thread_list.end(), thread),
+                                  thread_list.end());
+                ++phantom_retired;
+            }
+
+            // The thread list came from the save state. Threads of this run that live on (the
+            // service-side ones put back above) must be in it, or removing them when they exit
+            // fails.
+            std::scoped_lock list_lock{kernel.GlobalSchedulerContext().m_global_list_guard};
+            for (const auto& entry : kept_threads) {
+                KThread* const thread = reinterpret_cast<KThread*>(entry.first);
+                if (!restored_thread_set.contains(thread)) {
+                    continue; // adopted above, already added
+                }
+                if (std::find(thread_list.begin(), thread_list.end(), thread) ==
+                    thread_list.end()) {
+                    thread_list.push_back(thread);
+                    ++threads_relisted;
+                }
+            }
+        }
+
         // Re-arm the kernel timer for what is left in it (service-side waits only).
         if (KTimerTask* const next = static_cast<KHardwareTimerBase&>(timer).m_next_task;
             next != nullptr) {
@@ -1415,6 +1478,8 @@ bool SaveStateAccess::LoadImpl(Core::System& system, std::string& message) {
     }
 
     Mark("load: done");
+    // Host code that keeps working state in game memory rebuilds it once (see FirstUseSinceLoad).
+    Core::SaveStateHooks::g_load_epoch.fetch_add(1, std::memory_order_release);
     if (cross) {
         message = fmt::format("loaded from file: {} MB rewritten, {} game threads rebuilt, {} put "
                               "back before their system call, {} service waits kept, {} host "
@@ -1422,6 +1487,11 @@ bool SaveStateAccess::LoadImpl(Core::System& system, std::string& message) {
                               "unmapped, {} mapped",
                               rewritten, rebuilt_threads, rewound_calls, kept_waiters.size(),
                               fixups_applied, fixups_dropped, unmapped_runs, mapped_runs);
+        message += fmt::format(", {} leftover service threads retired, {} live threads re-listed",
+                               phantom_retired, threads_relisted);
+        if (phantom_runnable != 0) {
+            message += fmt::format(" ({} still queued)", phantom_runnable);
+        }
     } else if (rebuild) {
         message = fmt::format("loaded (thread rebuild): {} MB rewritten, {} game threads rebuilt, "
                               "{} put back before their system call, {} service waits kept, "

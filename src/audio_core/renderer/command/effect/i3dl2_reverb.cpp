@@ -6,6 +6,10 @@
 
 #include <numbers>
 
+#include <new>
+#include <type_traits>
+
+#include "core/savestate_hooks.h"
 #include "audio_core/adsp/apps/audio_renderer/command_list_processor.h"
 #include "audio_core/renderer/command/effect/i3dl2_reverb.h"
 #include <ranges>
@@ -424,9 +428,15 @@ void I3dl2ReverbCommand::Process(const AudioRenderer::CommandListProcessor& proc
     auto state_{reinterpret_cast<I3dl2ReverbInfo::State*>(state)};
 
     if (effect_enabled) {
-        if (parameter.state == I3dl2ReverbInfo::ParameterState::Updating) {
+        const bool reinit = Core::SaveStateHooks::FirstUseSinceLoad(state_);
+        if (reinit) {
+            // The restored memory holds another run's state, including its delay line buffers
+            // (host heap pointers). Start from a fresh state without freeing those.
+            new (static_cast<void*>(state_)) std::remove_pointer_t<decltype(state_)>();
+        }
+        if (!reinit && parameter.state == I3dl2ReverbInfo::ParameterState::Updating) {
             UpdateI3dl2ReverbEffectParameter(parameter, *state_, false);
-        } else if (parameter.state == I3dl2ReverbInfo::ParameterState::Initialized) {
+        } else if (reinit || parameter.state == I3dl2ReverbInfo::ParameterState::Initialized) {
             InitializeI3dl2ReverbEffect(parameter, *state_, workbuffer);
         }
     }

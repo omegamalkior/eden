@@ -88,6 +88,19 @@ public:
     void CallEngineMultiMethod(u32 method, u32 subchannel, const u32* base_start, u32 amount,
                                u32 methods_pending);
 
+    /// Save states: binds a subchannel that has no engine yet using the standard NVN layout
+    /// (0 = 3D, 1 = compute, 2 = inline-to-memory, 3 = 2D, 4 = copy). Returns false if unknown.
+    bool BindDefaultEngine(u32 subchannel_id) {
+        static constexpr EngineID defaults[] = {EngineID::MAXWELL_B, EngineID::KEPLER_COMPUTE_B,
+                                                EngineID::KEPLER_INLINE_TO_MEMORY_B,
+                                                EngineID::FERMI_TWOD_A, EngineID::MAXWELL_DMA_COPY_A};
+        if (subchannel_id >= std::size(defaults)) {
+            return false;
+        }
+        BindEngine(subchannel_id, defaults[subchannel_id]);
+        return true;
+    }
+
 private:
     Tegra::GPU& gpu;
 

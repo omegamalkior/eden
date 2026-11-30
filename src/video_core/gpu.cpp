@@ -131,7 +131,14 @@ struct GPU::Impl {
 
     /// Save states: wait until the GPU thread has worked through everything queued so far.
     bool DrainForSaveState() {
-        const u64 fence = RequestSyncOperation([] {});
+        // Also settle pending fences and query reports, so nothing refers to cached GPU objects
+        // that a load is about to throw away.
+        const u64 fence = RequestSyncOperation([this] {
+            if (rasterizer != nullptr) {
+                rasterizer->FlushCommands();
+                rasterizer->ReleaseFences(true);
+            }
+        });
         gpu_thread.TickGPU();
         std::unique_lock lck{sync_request_mutex};
         return sync_request_cv.wait_for(lck, std::chrono::milliseconds(2000), [this, fence] {

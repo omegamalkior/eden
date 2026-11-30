@@ -181,6 +181,15 @@ void DmaPusher::CallMethod(u32 argument) const {
         });
     } else {
         auto subchannel = subchannels[dma_state.subchannel];
+        if (subchannel == nullptr) {
+            // Possible right after a save state load: the game bound this subchannel in the run
+            // that made the state. Bind it the standard way instead of crashing.
+            puller.BindDefaultEngine(dma_state.subchannel);
+            subchannel = subchannels[dma_state.subchannel];
+            if (subchannel == nullptr) {
+                return;
+            }
+        }
         if (subchannel->execution_mask[dma_state.method]) {
             subchannel->ConsumeSink();
             subchannel->current_dma_segment = dma_state.dma_get + dma_state.dma_word_offset;
@@ -196,6 +205,15 @@ void DmaPusher::CallMultiMethod(const u32* base_start, u32 num_methods) const {
         puller.CallMultiMethod(dma_state.method, dma_state.subchannel, base_start, num_methods, dma_state.method_count);
     } else {
         auto subchannel = subchannels[dma_state.subchannel];
+        if (subchannel == nullptr) {
+            // Possible right after a save state load: the game bound this subchannel in the run
+            // that made the state. Bind it the standard way instead of crashing.
+            puller.BindDefaultEngine(dma_state.subchannel);
+            subchannel = subchannels[dma_state.subchannel];
+            if (subchannel == nullptr) {
+                return;
+            }
+        }
         subchannel->ConsumeSink();
         subchannel->current_dma_segment = dma_state.dma_get + dma_state.dma_word_offset;
         subchannel->CallMultiMethod(dma_state.method, base_start, num_methods, dma_state.method_count);

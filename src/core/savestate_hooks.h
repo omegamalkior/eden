@@ -3,7 +3,10 @@
 
 #pragma once
 
+#include <atomic>
 #include <cstring>
+#include <mutex>
+#include <unordered_set>
 #include <functional>
 #include <span>
 #include <string>
@@ -13,6 +16,28 @@
 #include "common/common_types.h"
 
 namespace Core::SaveStateHooks {
+
+/// Bumped after every save state load.
+inline std::atomic<u64> g_load_epoch{0};
+
+/// True the first time state is seen after the latest save state load. Host code that keeps
+/// working state inside game memory (audio effect delay lines, for example) uses it to rebuild
+/// that state once, since the restored memory may hold another run's state.
+inline bool FirstUseSinceLoad(const void* state) {
+    const u64 epoch = g_load_epoch.load(std::memory_order_acquire);
+    if (epoch == 0) {
+        return false;
+    }
+    static std::mutex lock;
+    static u64 seen_epoch = 0;
+    static std::unordered_set<const void*> done;
+    std::scoped_lock lk{lock};
+    if (seen_epoch != epoch) {
+        done.clear();
+        seen_epoch = epoch;
+    }
+    return done.insert(state).second;
+}
 
 /// Small byte writer/reader used by host-side components to describe their state.
 struct Writer {
