@@ -189,14 +189,24 @@ nvhost_as_gpu::nvhost_as_gpu(Core::System& system_, Module& module_, NvCore::Con
             };
             std::size_t unmapped = 0;
             std::size_t mapped = 0;
+            // Unmap clears big and small pages alike, so it can also wipe a neighbouring piece
+            // that was already right; remember what was cleared and map those pieces again.
+            std::vector<std::pair<u64, u64>> cleared;
             for (const auto& p : current) {
                 if (!in_index(wanted_index, p)) {
                     gmmu->Unmap(p.gpu_addr, p.size);
+                    cleared.emplace_back(p.gpu_addr, p.gpu_addr + p.size);
                     ++unmapped;
                 }
             }
+            const auto was_cleared = [&cleared](const SaveStatePiece& p) {
+                return std::any_of(cleared.begin(), cleared.end(), [&p](const auto& range) {
+                    return p.gpu_addr < range.second && range.first < p.gpu_addr + p.size;
+                });
+            };
+            std::size_t missing = 0;
             for (const auto& p : wanted) {
-                if (in_index(current_index, p)) {
+                if (in_index(current_index, p) && !was_cleared(p)) {
                     continue;
                 }
                 if (p.type == 1) {
@@ -207,6 +217,7 @@ nvhost_as_gpu::nvhost_as_gpu(Core::System& system_, Module& module_, NvCore::Con
                     if (p.handle != 0) {
                         const u64 base = static_cast<u64>(nvmap.GetHandleAddress(p.handle));
                         if (base == 0) {
+                            ++missing;
                             continue;
                         }
                         dev = base + p.offset;
@@ -217,7 +228,10 @@ nvhost_as_gpu::nvhost_as_gpu(Core::System& system_, Module& module_, NvCore::Con
                 }
             }
             Core::SaveStateHooks::Note("graphics map: " + std::to_string(unmapped) +
-                                       " removed, " + std::to_string(mapped) + " set");
+                                       " removed, " + std::to_string(mapped) + " set" +
+                                       (missing != 0 ? ", " + std::to_string(missing) +
+                                                           " without memory"
+                                                     : std::string{}));
         });
 }
 
