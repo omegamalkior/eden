@@ -20,6 +20,11 @@ namespace Core::SaveStateHooks {
 /// Bumped after every save state load.
 inline std::atomic<u64> g_load_epoch{0};
 
+/// Set for a load whose state comes from another run, or that changed the game's memory layout.
+/// Graphics memory handles of this run that happen to look like the state's are then not kept:
+/// their device mapping still shows the memory pages from before the load.
+inline std::atomic<bool> g_rebuild_graphics{false};
+
 /// True the first time state is seen after the latest save state load. Host code that keeps
 /// working state inside game memory (audio effect delay lines, for example) uses it to rebuild
 /// that state once, since the restored memory may hold another run's state.

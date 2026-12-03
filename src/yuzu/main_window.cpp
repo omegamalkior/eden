@@ -1572,6 +1572,7 @@ void MainWindow::InitializeHotkeys() {
                 return QStringLiteral("no game running");
             }
             const bool was_running = emu_thread->IsRunning();
+            const qint64 action_start_ms = QDateTime::currentMSecsSinceEpoch();
             std::string state_message;
             bool ok = false;
             // A state can only be captured or loaded while no game thread is in the middle of a
@@ -1606,6 +1607,15 @@ void MainWindow::InitializeHotkeys() {
                 if (ok || state_message.rfind("busy:", 0) != 0) {
                     if (attempt > 0) {
                         state_message += " (after " + std::to_string(attempt) + " retries)";
+                    }
+                    state_message += ", total " +
+                                     std::to_string(QDateTime::currentMSecsSinceEpoch() -
+                                                    action_start_ms) +
+                                     " ms";
+                    if (const s64 waited = Kernel::SaveStateAccess::TakeWriterWaitMs();
+                        waited > 0) {
+                        state_message += " (" + std::to_string(waited) +
+                                         " ms of it waiting for the previous file write)";
                     }
                     break;
                 }

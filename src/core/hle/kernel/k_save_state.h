@@ -34,6 +34,8 @@ struct SaveStateAccess {
     static void Discard();
     /// 0 = nothing captured, 1 = captured in this session, 2 = came from a state file.
     static int SnapshotKind();
+    /// Milliseconds spent waiting for the background file writer since the last call.
+    static s64 TakeWriterWaitMs();
     /// True (with the reason in message) while a game thread is in the middle of a system call.
     static bool Busy(Core::System& system, std::string& message);
     /// Experimental: rebuild game threads on load instead of restoring their host stacks.

@@ -31,6 +31,7 @@
 #include "common/logging.h"
 #include "common/page_table.h"
 #include "common/zstd_compression.h"
+#include <zstd.h>
 #include "core/core.h"
 #include "core/cpu_manager.h"
 #include "core/device_memory.h"
@@ -83,12 +84,17 @@ namespace Kernel {
 namespace {
 
 constexpr std::size_t ChunkSize = 1ULL << 20;
+/// Worker limit for memory copies and decompression done while the game is paused.
+constexpr unsigned PausedWorkers = 12;
 
 /// Runs fn(i) for i in [0, count) on a few threads (memory copies and compression scale well).
+/// max_workers: 6 for work that runs beside the game (file compression); more while it is paused.
 template <typename F>
-void ParallelFor(std::size_t count, F&& fn) {
+void ParallelFor(std::size_t count, F&& fn, unsigned max_workers = 6) {
     const unsigned hw = std::thread::hardware_concurrency();
-    const unsigned workers = std::clamp<unsigned>(hw / 2, 1, 6);
+    const unsigned workers = max_workers <= 6 ? std::clamp<unsigned>(hw / 2, 1, 6)
+                                              : std::clamp<unsigned>(hw > 2 ? hw - 2 : 1, 1,
+                                                                     max_workers);
     if (workers <= 1 || count < 64) {
         for (std::size_t i = 0; i < count; ++i) {
             fn(i);
@@ -186,6 +192,13 @@ struct Snapshot {
     std::vector<u64> woken_raw;
     std::vector<u64> registered_raw;
     std::vector<u64> registered_in_use_raw;
+
+    // Everything a load "from file" needs is held here too, so that loading the same state
+    // again does not have to read and unpack the file again.
+    bool cross_ready{};
+    std::vector<Core::SaveStateHooks::Blob> blobs;
+    u64 file_size{};
+    s64 file_time{};
 };
 
 std::mutex g_mutex;
@@ -198,10 +211,74 @@ std::thread g_file_writer;
 std::mutex g_file_writer_mutex;
 std::string g_file_writer_error;
 
+// Read-only view of a whole file. Memory-mapped on Windows; read into memory elsewhere (or if
+// mapping fails).
+struct FileView {
+    const u8* data{};
+    u64 size{};
+    explicit FileView(const std::string& path) {
+#ifdef _WIN32
+        file = CreateFileA(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
+                           OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+        if (file != INVALID_HANDLE_VALUE) {
+            LARGE_INTEGER length{};
+            if (GetFileSizeEx(file, &length) && length.QuadPart > 0) {
+                mapping = CreateFileMappingW(file, nullptr, PAGE_READONLY, 0, 0, nullptr);
+                if (mapping != nullptr) {
+                    data = static_cast<const u8*>(MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0));
+                    if (data != nullptr) {
+                        size = static_cast<u64>(length.QuadPart);
+                        return;
+                    }
+                }
+            }
+        }
+#endif
+        std::ifstream in(path, std::ios::binary | std::ios::ate);
+        if (!in) {
+            return;
+        }
+        const auto length = static_cast<std::size_t>(in.tellg());
+        in.seekg(0);
+        fallback.resize(length);
+        in.read(reinterpret_cast<char*>(fallback.data()), static_cast<std::streamsize>(length));
+        if (in) {
+            data = fallback.data();
+            size = length;
+        }
+    }
+    ~FileView() {
+#ifdef _WIN32
+        if (data != nullptr && fallback.empty()) {
+            UnmapViewOfFile(data);
+        }
+        if (mapping != nullptr) {
+            CloseHandle(mapping);
+        }
+        if (file != INVALID_HANDLE_VALUE) {
+            CloseHandle(file);
+        }
+#endif
+    }
+    FileView(const FileView&) = delete;
+    FileView& operator=(const FileView&) = delete;
+
+private:
+    std::vector<u8> fallback;
+#ifdef _WIN32
+    HANDLE file{INVALID_HANDLE_VALUE};
+    HANDLE mapping{};
+#endif
+};
+
+std::atomic<s64> g_writer_wait_ms{0};
+
 void JoinFileWriter() {
     std::scoped_lock lk{g_file_writer_mutex};
     if (g_file_writer.joinable()) {
+        const s64 wait_start = NowMs();
         g_file_writer.join();
+        g_writer_wait_ms.fetch_add(NowMs() - wait_start);
     }
     if (!g_file_writer_error.empty()) {
         LOG_ERROR(Core, "SaveState: {}", g_file_writer_error);
@@ -209,6 +286,24 @@ void JoinFileWriter() {
     }
 }
 bool g_rebuild_threads = false;
+// Set while a state made in this run is loaded the way a state file is (see LoadFromFile).
+bool g_force_cross = false;
+
+// Size and time stamp of a state file, to notice when it was replaced.
+bool StatFile(const std::string& path, u64& size, s64& time) {
+    std::error_code ec;
+    const auto file_size = std::filesystem::file_size(path, ec);
+    if (ec) {
+        return false;
+    }
+    const auto file_time = std::filesystem::last_write_time(path, ec);
+    if (ec) {
+        return false;
+    }
+    size = static_cast<u64>(file_size);
+    time = static_cast<s64>(file_time.time_since_epoch().count());
+    return true;
+}
 
 bool IsZeroChunk(const u8* p, std::size_t n) {
     u64 first{};
@@ -430,8 +525,21 @@ bool ReadVec(std::ifstream& f, std::vector<T>& v, u64 max_count) {
     return static_cast<bool>(f);
 }
 
-// Crash diagnostics: appends a line to savestate_progress.txt next to the executable.
+std::string g_stage_times;
+s64 g_stage_last_ms = 0;
+
+// Crash diagnostics: appends a line to savestate_progress.txt next to the executable. Also keeps
+// how long each stage took, for the status message.
 void Mark(const char* stage) {
+    {
+        const s64 now = NowMs();
+        if (std::strcmp(stage, "load: begin") == 0) {
+            g_stage_times.clear();
+        } else {
+            g_stage_times += fmt::format(" {}", now - g_stage_last_ms);
+        }
+        g_stage_last_ms = now;
+    }
 #ifdef _WIN32
     wchar_t path[1024]{};
     const DWORD len = GetModuleFileNameW(nullptr, path, 1000);
@@ -621,7 +729,6 @@ bool SaveStateAccess::Save(Core::System& system, std::string& message, bool requ
     std::this_thread::sleep_for(std::chrono::milliseconds(40));
     system.GPU().DrainForSaveState();
 
-    g_snapshot.reset();
     auto snap = std::make_unique<Snapshot>();
     snap->app = app;
     snap->process_id = app->GetProcessId();
@@ -654,6 +761,14 @@ bool SaveStateAccess::Save(Core::System& system, std::string& message, bool requ
             return false;
         }
     }
+    // The previous state is replaced from here on. Its memory blocks are used again for the new
+    // one: fresh blocks would have to be paged in by Windows first, which costs more than the
+    // copy itself.
+    std::vector<std::unique_ptr<u8[]>> recycled;
+    if (g_snapshot) {
+        recycled = std::move(g_snapshot->chunks);
+    }
+    g_snapshot.reset();
     std::size_t stacks = 0;
     std::size_t stack_bytes = 0;
     for (KThread* thread : threads) {
@@ -711,15 +826,23 @@ bool SaveStateAccess::Save(Core::System& system, std::string& message, bool requ
     const s64 copy_start = NowMs();
     {
         Snapshot* const sp = snap.get();
-        ParallelFor(num_chunks, [sp, mem, &used_chunks_counter](std::size_t i) {
-            const u8* const p = mem + i * ChunkSize;
-            if (IsZeroChunk(p, ChunkSize)) {
-                return;
-            }
-            sp->chunks[i] = std::make_unique_for_overwrite<u8[]>(ChunkSize);
-            std::memcpy(sp->chunks[i].get(), p, ChunkSize);
-            used_chunks_counter.fetch_add(1, std::memory_order_relaxed);
-        });
+        recycled.resize(num_chunks);
+        ParallelFor(
+            num_chunks,
+            [sp, mem, &used_chunks_counter, &recycled](std::size_t i) {
+                const u8* const p = mem + i * ChunkSize;
+                if (IsZeroChunk(p, ChunkSize)) {
+                    return;
+                }
+                if (recycled[i]) {
+                    sp->chunks[i] = std::move(recycled[i]);
+                } else {
+                    sp->chunks[i] = std::make_unique_for_overwrite<u8[]>(ChunkSize);
+                }
+                std::memcpy(sp->chunks[i].get(), p, ChunkSize);
+                used_chunks_counter.fetch_add(1, std::memory_order_relaxed);
+            },
+            PausedWorkers);
     }
     const std::size_t used_chunks = used_chunks_counter.load();
     const s64 copy_ms = NowMs() - copy_start;
@@ -739,7 +862,8 @@ bool SaveStateAccess::Save(Core::System& system, std::string& message, bool requ
 }
 
 bool SaveStateAccess::Load(Core::System& system, std::string& message) {
-    JoinFileWriter();
+    // No need to wait for the state file to be written: the writer and a load both only read
+    // the captured state.
     std::scoped_lock lock{g_mutex};
     if (g_snapshot && g_snapshot->from_file) {
         message = "the state in memory came from a file; save a new one first";
@@ -760,7 +884,7 @@ bool SaveStateAccess::LoadImpl(Core::System& system, std::string& message) {
     Snapshot& snap = *g_snapshot;
     auto& kernel = system.Kernel();
     KProcess* const app = kernel.ApplicationProcess();
-    const bool cross = snap.from_file;
+    const bool cross = snap.from_file || g_force_cross;
     if (app == nullptr) {
         message = "no game running";
         return false;
@@ -932,7 +1056,10 @@ bool SaveStateAccess::LoadImpl(Core::System& system, std::string& message) {
         EnumThreads(kernel, now);
         const std::unordered_set<KThread*> now_set(now.begin(), now.end());
         for (const auto& ts : snap.threads) {
-            if (!ts.is_dummy || !now_set.contains(ts.thread) || !ts.thread->IsDummyThread()) {
+            // (A state read from a file has no thread records; one loaded the same way from
+            // memory is treated alike.)
+            if (cross || !ts.is_dummy || !now_set.contains(ts.thread) ||
+                !ts.thread->IsDummyThread()) {
                 continue;
             }
             DummyStash d;
@@ -1016,18 +1143,21 @@ bool SaveStateAccess::LoadImpl(Core::System& system, std::string& message) {
     std::atomic<std::size_t> rewritten_counter{0};
     {
         const Snapshot* const sp = std::addressof(snap);
-        ParallelFor(snap.chunks.size(), [sp, mem, &rewritten_counter](std::size_t i) {
-            u8* const p = mem + i * ChunkSize;
-            if (sp->chunks[i]) {
-                if (std::memcmp(p, sp->chunks[i].get(), ChunkSize) != 0) {
-                    std::memcpy(p, sp->chunks[i].get(), ChunkSize);
+        ParallelFor(
+            snap.chunks.size(),
+            [sp, mem, &rewritten_counter](std::size_t i) {
+                u8* const p = mem + i * ChunkSize;
+                if (sp->chunks[i]) {
+                    if (std::memcmp(p, sp->chunks[i].get(), ChunkSize) != 0) {
+                        std::memcpy(p, sp->chunks[i].get(), ChunkSize);
+                        rewritten_counter.fetch_add(1, std::memory_order_relaxed);
+                    }
+                } else if (!IsZeroChunk(p, ChunkSize)) {
+                    std::memset(p, 0, ChunkSize);
                     rewritten_counter.fetch_add(1, std::memory_order_relaxed);
                 }
-            } else if (!IsZeroChunk(p, ChunkSize)) {
-                std::memset(p, 0, ChunkSize);
-                rewritten_counter.fetch_add(1, std::memory_order_relaxed);
-            }
-        });
+            },
+            PausedWorkers);
     }
     const std::size_t rewritten = rewritten_counter.load();
 
@@ -1157,6 +1287,9 @@ bool SaveStateAccess::LoadImpl(Core::System& system, std::string& message) {
         }
         unmapped_runs = unmap_list.size();
         mapped_runs = map_list.size();
+    }
+    if (unmapped_runs != 0 || mapped_runs != 0) {
+        Core::SaveStateHooks::g_rebuild_graphics.store(true);
     }
     if (cross || unmapped_runs != 0 || mapped_runs != 0) {
         // The recompiled code cache may describe a different memory layout.
@@ -1507,6 +1640,7 @@ bool SaveStateAccess::LoadImpl(Core::System& system, std::string& message) {
         message += fmt::format(", {} service objects kept alive", g_last_adopted);
     }
     message += fmt::format(", apply {} ms", NowMs() - load_start_ms);
+    LOG_INFO(Core, "SaveState: load stages (ms):{}", g_stage_times);
     LOG_INFO(Core, "SaveState: {}", message);
     return true;
 }
@@ -2089,6 +2223,21 @@ bool SaveStateAccess::SaveToFile(Core::System& system, const std::string& path,
     // Host-side parts must be read now, while the game is paused; the file itself is written in
     // the background (to a temporary name first, so a failed write never destroys the old file).
     const auto blobs = Core::SaveStateHooks::SaveAll();
+    // Keep what a load from the file would read, so such a load can be served from memory.
+    snap.thread_list_raw.clear();
+    for (KThread* t : snap.thread_list) {
+        snap.thread_list_raw.push_back(static_cast<u64>(reinterpret_cast<uintptr_t>(t)));
+    }
+    snap.registered_raw.clear();
+    for (KAutoObject* o : snap.registered) {
+        snap.registered_raw.push_back(static_cast<u64>(reinterpret_cast<uintptr_t>(o)));
+    }
+    snap.registered_in_use_raw.clear();
+    for (KAutoObject* o : snap.registered_in_use) {
+        snap.registered_in_use_raw.push_back(static_cast<u64>(reinterpret_cast<uintptr_t>(o)));
+    }
+    snap.blobs = blobs;
+    snap.cross_ready = true;
     const std::string temp_path = path + ".tmp";
     const Snapshot* const snap_ptr = std::addressof(snap);
     auto write_file = [snap_ptr, blobs, path, temp_path]() -> std::string {
@@ -2204,7 +2353,9 @@ bool SaveStateAccess::SaveToFile(Core::System& system, const std::string& path,
     {
         std::scoped_lock lk{g_file_writer_mutex};
         g_file_writer = std::thread([write_file] {
+            const s64 write_start = NowMs();
             std::string error = write_file();
+            LOG_INFO(Core, "SaveState: state file written in {} ms", NowMs() - write_start);
             if (!error.empty()) {
                 g_file_writer_error = std::move(error);
             }
@@ -2224,6 +2375,33 @@ bool SaveStateAccess::SaveToFile(Core::System& system, const std::string& path,
 bool SaveStateAccess::LoadFromFile(Core::System& system, const std::string& path,
                                    std::string& message) {
     const s64 file_start_ms = NowMs();
+    {
+        // The state held in memory is the one in the file (it was saved in this run, or read
+        // from the file and the file has not changed since): load it straight from memory, the
+        // same way, without waiting for the file writer or reading the file again.
+        std::scoped_lock lock{g_mutex};
+        if (g_snapshot && g_snapshot->cross_ready) {
+            bool current = !g_snapshot->from_file;
+            if (!current) {
+                u64 size{};
+                s64 time{};
+                current = StatFile(path, size, time) && size == g_snapshot->file_size &&
+                          time == g_snapshot->file_time;
+            }
+            if (current) {
+                Core::SaveStateHooks::g_rebuild_graphics.store(false);
+                g_force_cross = true;
+                const bool ok = LoadImpl(system, message);
+                g_force_cross = false;
+                if (!ok) {
+                    return false;
+                }
+                message += ", from memory; " + Core::SaveStateHooks::LoadAll(g_snapshot->blobs);
+                Core::SaveStateHooks::g_rebuild_graphics.store(false);
+                return true;
+            }
+        }
+    }
     JoinFileWriter();
     std::scoped_lock lock{g_mutex};
     if (!system.IsPoweredOn() || !system.IsPaused()) {
@@ -2304,43 +2482,56 @@ bool SaveStateAccess::LoadFromFile(Core::System& system, const std::string& path
                 used.push_back(i);
             }
         }
-        std::vector<std::vector<u8>> packed(used.size());
+        // The file is mapped into memory rather than read through the stream, so the blocks are
+        // fetched from disk and unpacked by all workers at once.
+        FileView view(path);
+        if (view.data == nullptr) {
+            message = "could not open the state file for reading";
+            return false;
+        }
+        std::vector<std::pair<u64, u32>> where(used.size()); // offset of the data, stored size
+        u64 pos = static_cast<u64>(f.tellg());
         for (std::size_t k = 0; k < used.size(); ++k) {
             u32 size{};
-            if (!ReadPod(f, size) || size == 0 || size > ChunkSize) {
+            if (pos + sizeof(u32) > view.size) {
+                message = "state file is truncated (memory)";
+                return false;
+            }
+            std::memcpy(&size, view.data + pos, sizeof(u32));
+            pos += sizeof(u32);
+            if (size == 0 || size > ChunkSize) {
                 message = "state file is damaged (memory block size)";
                 return false;
             }
-            if (size == ChunkSize) {
-                snap->chunks[used[k]] = std::make_unique_for_overwrite<u8[]>(ChunkSize);
-                f.read(reinterpret_cast<char*>(snap->chunks[used[k]].get()),
-                       static_cast<std::streamsize>(ChunkSize));
-            } else {
-                packed[k].resize(size);
-                f.read(reinterpret_cast<char*>(packed[k].data()),
-                       static_cast<std::streamsize>(size));
+            if (pos + size > view.size) {
+                message = "state file is truncated (memory)";
+                return false;
             }
+            where[k] = {pos, size};
+            pos += size;
         }
-        if (!f) {
-            message = "state file is truncated (memory)";
-            return false;
-        }
+        f.seekg(static_cast<std::streamoff>(pos));
         std::atomic<bool> bad{false};
         Snapshot* const sp = snap.get();
-        ParallelFor(used.size(), [&](std::size_t k) {
-            if (packed[k].empty()) {
-                return;
-            }
-            const std::vector<u8> data = Common::Compression::DecompressDataZSTD(
-                std::span<const u8>(packed[k].data(), packed[k].size()));
-            if (data.size() != ChunkSize) {
-                bad.store(true);
-                return;
-            }
-            sp->chunks[used[k]] = std::make_unique_for_overwrite<u8[]>(ChunkSize);
-            std::memcpy(sp->chunks[used[k]].get(), data.data(), ChunkSize);
-            packed[k] = {};
-        });
+        ParallelFor(
+            used.size(),
+            [&](std::size_t k) {
+                const u8* const src = view.data + where[k].first;
+                const u32 size = where[k].second;
+                auto block = std::make_unique_for_overwrite<u8[]>(ChunkSize);
+                if (size == ChunkSize) {
+                    std::memcpy(block.get(), src, ChunkSize);
+                } else {
+                    // Straight into the block (no temporary copy).
+                    const std::size_t got = ZSTD_decompress(block.get(), ChunkSize, src, size);
+                    if (ZSTD_isError(got) || got != ChunkSize) {
+                        bad.store(true);
+                        return;
+                    }
+                }
+                sp->chunks[used[k]] = std::move(block);
+            },
+            PausedWorkers);
         if (bad.load()) {
             message = "state file is damaged (memory block)";
             return false;
@@ -2401,13 +2592,19 @@ bool SaveStateAccess::LoadFromFile(Core::System& system, const std::string& path
         blobs.push_back(std::move(blob));
     }
 
+    f.close();
+    snap->cross_ready = StatFile(path, snap->file_size, snap->file_time);
+    snap->blobs = std::move(blobs);
     const s64 read_ms = NowMs() - file_start_ms;
     g_snapshot = std::move(snap);
+    // A state read from a file may come from another run: rebuild all graphics memory handles.
+    Core::SaveStateHooks::g_rebuild_graphics.store(true);
     if (!LoadImpl(system, message)) {
         return false;
     }
     message += fmt::format(", file read {} ms", read_ms);
-    message += "; " + Core::SaveStateHooks::LoadAll(blobs);
+    message += "; " + Core::SaveStateHooks::LoadAll(g_snapshot->blobs);
+    Core::SaveStateHooks::g_rebuild_graphics.store(false);
     return true;
 }
 
@@ -2430,6 +2627,10 @@ bool SaveStateAccess::Busy(Core::System& system, std::string& message) {
     std::vector<KThread*> threads;
     EnumThreads(kernel, threads);
     return !IsQuiescent(threads, app, message);
+}
+
+s64 SaveStateAccess::TakeWriterWaitMs() {
+    return g_writer_wait_ms.exchange(0);
 }
 
 int SaveStateAccess::SnapshotKind() {

@@ -175,7 +175,8 @@ NvMap::NvMap(Container& core_, Tegra::Host1x::Host1x& host1x_) : host1x{host1x_}
                 if (it != by_id.end()) {
                     const Saved& e = saved[it->second];
                     std::scoped_lock hl(h->mutex);
-                    keep = h->size == e.size && h->aligned_size == e.aligned_size &&
+                    keep = !Core::SaveStateHooks::g_rebuild_graphics.load() && h->size == e.size &&
+                           h->aligned_size == e.aligned_size &&
                            static_cast<u64>(h->address) == e.address &&
                            h->allocated == e.allocated &&
                            static_cast<u64>(h->session_id.id) == e.session &&
