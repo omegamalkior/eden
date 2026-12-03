@@ -271,6 +271,42 @@ private:
 #endif
 };
 
+// Puts 'from' in the place of 'to' even while another program (a virus scanner, typically, for
+// some seconds after the old file was read) still has 'to' open. Windows only; false if it
+// did not work, and the caller then falls back to an ordinary rename.
+bool ReplaceEvenIfOpen(const std::string& from, const std::string& to) {
+#ifdef _WIN32
+    std::error_code ec;
+    const std::wstring target = std::filesystem::absolute(std::filesystem::path(to), ec).wstring();
+    if (ec || target.empty()) {
+        return false;
+    }
+    const HANDLE file =
+        CreateFileW(std::filesystem::path(from).c_str(), DELETE | SYNCHRONIZE,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                    0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    // FILE_RENAME_INFO with the "Ex" flags: replace if it exists (1), POSIX semantics (2).
+    const std::size_t name_bytes = target.size() * sizeof(wchar_t);
+    std::vector<u8> buffer(sizeof(FILE_RENAME_INFO) + name_bytes + sizeof(wchar_t));
+    auto* const info = reinterpret_cast<FILE_RENAME_INFO*>(buffer.data());
+    info->Flags = 0x1 | 0x2;
+    info->RootDirectory = nullptr;
+    info->FileNameLength = static_cast<DWORD>(name_bytes);
+    std::memcpy(info->FileName, target.data(), name_bytes);
+    const BOOL ok = SetFileInformationByHandle(file, static_cast<FILE_INFO_BY_HANDLE_CLASS>(22),
+                                               info, static_cast<DWORD>(buffer.size()));
+    CloseHandle(file);
+    return ok != 0;
+#else
+    (void)from;
+    (void)to;
+    return false;
+#endif
+}
+
 std::atomic<s64> g_writer_wait_ms{0};
 
 void JoinFileWriter() {
@@ -2339,6 +2375,9 @@ bool SaveStateAccess::SaveToFile(Core::System& system, const std::string& path,
     std::error_code ec;
     for (int attempt = 0; attempt < 40; ++attempt) {
         ec.clear();
+        if (ReplaceEvenIfOpen(temp_path, path)) {
+            break;
+        }
         std::filesystem::rename(temp_path, path, ec);
         if (!ec) {
             break;
