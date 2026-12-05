@@ -429,6 +429,7 @@ inline static bool isDarkMode() {
 // Save-state diagnostics: if the emulator crashes, note where (as offsets into eden.exe) in
 // savestate_crash.txt next to the executable.
 static wchar_t g_ss_crash_path[1024];
+#include <signal.h>
 static LONG WINAPI SaveStateCrashFilter(EXCEPTION_POINTERS* info) {
     static volatile LONG entered = 0;
     if (info == nullptr || info->ExceptionRecord == nullptr ||
@@ -494,6 +495,32 @@ static LONG WINAPI SaveStateCrashFilter(EXCEPTION_POINTERS* info) {
         CloseHandle(file);
     }
     return EXCEPTION_CONTINUE_SEARCH;
+}
+
+// abort() (a failed assertion, std::terminate, ...) does not pass through the filter above;
+// record where it came from in the same file.
+static std::atomic<qint64>* g_ss_heartbeat = nullptr;
+
+static void SaveStateAbortHandler(int) {
+    const auto base = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+    void* frames[48]{};
+    const USHORT count = CaptureStackBackTrace(0, 48, frames, nullptr);
+    char text[2048];
+    int len = std::snprintf(text, sizeof(text), "abort on thread %lu\r\nstack:",
+                            GetCurrentThreadId());
+    for (USHORT n = 0; n < count && len < static_cast<int>(sizeof(text)) - 40; ++n) {
+        len += std::snprintf(text + len, sizeof(text) - len, " +%llx",
+                             static_cast<unsigned long long>(
+                                 reinterpret_cast<std::uintptr_t>(frames[n]) - base));
+    }
+    len += std::snprintf(text + len, sizeof(text) - len, "\r\n");
+    const HANDLE file = CreateFileW(g_ss_crash_path, FILE_APPEND_DATA, FILE_SHARE_READ, nullptr,
+                                    OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file != INVALID_HANDLE_VALUE) {
+        DWORD written = 0;
+        WriteFile(file, text, static_cast<DWORD>(len), &written, nullptr);
+        CloseHandle(file);
+    }
 }
 #endif
 
@@ -1650,7 +1677,11 @@ void MainWindow::InitializeHotkeys() {
         // state file (also once a file was loaded in this run, as the file path rebuilds the
         // graphics and audio side as well).
         const auto hotkey_load = [do_state_action]() -> QString {
+            // (A state saved with F5 also holds what the file holds; it is loaded the same way
+            // as the file, from memory, which also puts the display buffers and other host-side
+            // parts back. Without that the game can end up pacing its frames more slowly.)
             const bool in_memory = Kernel::SaveStateAccess::SnapshotKind() == 1 &&
+                                   !Kernel::SaveStateAccess::HoldsFileState() &&
                                    !Core::SaveStateHooks::LoadedFromFile();
             return do_state_action(in_memory ? 1 : 3);
         };
@@ -1679,6 +1710,7 @@ void MainWindow::InitializeHotkeys() {
                 std::wmemcpy(g_ss_crash_path, crash_path.c_str(), crash_path.size() + 1);
                 DeleteFileW(g_ss_crash_path);
                 AddVectoredExceptionHandler(0, SaveStateCrashFilter);
+                ::signal(SIGABRT, SaveStateAbortHandler);
             }
         }
 #endif
@@ -1692,10 +1724,97 @@ void MainWindow::InitializeHotkeys() {
             }
         }
         if (!script->steps.isEmpty()) {
+#ifdef _WIN32
+            // Self-test watchdog: if the script timer stops being called for a while, record
+            // what the UI thread is doing (same format as the crash record).
+            {
+                static std::atomic<qint64> heartbeat{0};
+                heartbeat = 0; // armed once the game is running
+                g_ss_heartbeat = &heartbeat;
+                const DWORD ui_thread_id = GetCurrentThreadId();
+                std::thread([ui_thread_id] {
+                    const auto base = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+                    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+                    const auto* nt =
+                        reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+                    const std::uintptr_t image_size = nt->OptionalHeader.SizeOfImage;
+                    for (;;) {
+                        Sleep(1000);
+                        const qint64 beat = heartbeat.load();
+                        if (beat < 0) {
+                            return; // script finished
+                        }
+                        if (beat == 0) {
+                            continue; // game still booting (the UI thread is busy for long then)
+                        }
+                        if (QDateTime::currentMSecsSinceEpoch() - beat < 8000) {
+                            continue;
+                        }
+                        const HANDLE thread = OpenThread(
+                            THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION,
+                            FALSE, ui_thread_id);
+                        if (thread == nullptr) {
+                            return;
+                        }
+                        for (int sample = 0; sample < 4; ++sample) {
+                            char text[8192];
+                            int len = std::snprintf(text, sizeof(text), "stall sample %d:", sample);
+                            if (SuspendThread(thread) != static_cast<DWORD>(-1)) {
+                                CONTEXT context{};
+                                context.ContextFlags = CONTEXT_CONTROL;
+                                if (GetThreadContext(thread, &context)) {
+                                    len += std::snprintf(
+                                        text + len, sizeof(text) - len, " rip=%llx(+%llx)",
+                                        static_cast<unsigned long long>(context.Rip),
+                                        static_cast<unsigned long long>(context.Rip - base));
+                                    const auto rsp = static_cast<std::uintptr_t>(context.Rsp);
+                                    for (int n = 0;
+                                         n < 900 && len < static_cast<int>(sizeof(text)) - 40; ++n) {
+                                        std::uintptr_t value = 0;
+                                        SIZE_T got = 0;
+                                        if (!ReadProcessMemory(
+                                                GetCurrentProcess(),
+                                                reinterpret_cast<const void*>(rsp +
+                                                                              n * sizeof(value)),
+                                                &value, sizeof(value), &got) ||
+                                            got != sizeof(value)) {
+                                            break;
+                                        }
+                                        if (value >= base && value < base + image_size) {
+                                            len += std::snprintf(
+                                                text + len, sizeof(text) - len, " +%llx",
+                                                static_cast<unsigned long long>(value - base));
+                                        }
+                                    }
+                                }
+                                ResumeThread(thread);
+                            }
+                            len += std::snprintf(text + len, sizeof(text) - len, "\r\n");
+                            const HANDLE file =
+                                CreateFileW(g_ss_crash_path, FILE_APPEND_DATA, FILE_SHARE_READ,
+                                            nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+                            if (file != INVALID_HANDLE_VALUE) {
+                                DWORD written = 0;
+                                WriteFile(file, text, static_cast<DWORD>(len), &written, nullptr);
+                                CloseHandle(file);
+                            }
+                            Sleep(300);
+                        }
+                        CloseHandle(thread);
+                        return;
+                    }
+                }).detach();
+            }
+#endif
             auto* script_timer = new QTimer(this);
             connect(script_timer, &QTimer::timeout, this,
                     [this, script, script_timer, do_state_action, hotkey_save, hotkey_load] {
                 const qint64 now = QDateTime::currentMSecsSinceEpoch();
+#ifdef _WIN32
+                if (g_ss_heartbeat != nullptr && g_ss_heartbeat->load() >= 0 && script->index > 0) {
+                    g_ss_heartbeat->store(script->index >= script->steps.size() ? -1 : now);
+                }
+#endif
                 if (now < script->wait_until) {
                     return;
                 }
@@ -1842,6 +1961,11 @@ void MainWindow::InitializeHotkeys() {
                     log_line(QStringLiteral("screenshot requested: %1").arg(argument));
                 } else if (command == QStringLiteral("quit")) {
                     log_line(QStringLiteral("quit"));
+#ifdef _WIN32
+                    if (g_ss_heartbeat != nullptr) {
+                        g_ss_heartbeat->store(-1);
+                    }
+#endif
                     script_timer->stop();
                     close();
                     return;

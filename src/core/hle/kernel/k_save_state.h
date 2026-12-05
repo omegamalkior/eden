@@ -34,6 +34,8 @@ struct SaveStateAccess {
     static void Discard();
     /// 0 = nothing captured, 1 = captured in this session, 2 = came from a state file.
     static int SnapshotKind();
+    /// True if the state in memory also holds everything its state file holds.
+    static bool HoldsFileState();
     /// Milliseconds spent waiting for the background file writer since the last call.
     static s64 TakeWriterWaitMs();
     /// True (with the reason in message) while a game thread is in the middle of a system call.

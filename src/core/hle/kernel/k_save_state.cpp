@@ -2672,6 +2672,11 @@ s64 SaveStateAccess::TakeWriterWaitMs() {
     return g_writer_wait_ms.exchange(0);
 }
 
+bool SaveStateAccess::HoldsFileState() {
+    std::scoped_lock lock{g_mutex};
+    return g_snapshot && g_snapshot->cross_ready;
+}
+
 int SaveStateAccess::SnapshotKind() {
     std::scoped_lock lock{g_mutex};
     if (!g_snapshot) {

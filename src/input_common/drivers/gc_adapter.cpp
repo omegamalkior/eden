@@ -7,6 +7,8 @@
 #include <fmt/ranges.h>
 #include <libusb.h>
 
+#include <cstdlib>
+
 #include "common/logging.h"
 #include "common/param_package.h"
 #include "common/polyfill_thread.h"
@@ -74,6 +76,11 @@ private:
 
 GCAdapter::GCAdapter(std::string input_engine_) : InputEngine(std::move(input_engine_)) {
     if (usb_adapter_handle) {
+        return;
+    }
+    // Automated test runs set this so they never take the adapter away from another program.
+    if (std::getenv("EDEN_NO_GC_ADAPTER") != nullptr) {
+        LOG_INFO(Input, "GameCube adapter support is off (EDEN_NO_GC_ADAPTER is set)");
         return;
     }
     LOG_DEBUG(Input, "Initialization started");
