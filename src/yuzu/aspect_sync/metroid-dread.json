@@ -1,0 +1,18 @@
+{
+  "name": "Metroid Dread ultrawide",
+  "title_ids": ["010093801237C000"],
+  "mods": ["[Ultrawide*", "[Super Ultrawide*", "[16.10*"],
+  "ratio": { "base": "16:9", "min": 0.5, "max": 3.0, "snap_to_1": 0.004 },
+  "memory": {
+    // the mod's patched block at main+0x169630: its first five instructions, then two floats
+    "search_from": "code_start",
+    "page_offset": "0x630",
+    "signature": "E0 07 40 AD 60 06 03 AD E0 07 41 AD 60 06 04 AD 1C 00 00 14",
+    // early writes were tied to boot freezes, so the first write waits 8 s after the block appears
+    "settle_seconds": 8
+  },
+  "values": [
+    { "at": 20, "type": "f32", "value": "k" },
+    { "at": 24, "type": "f32", "value": "max(1, k)" }
+  ]
+}

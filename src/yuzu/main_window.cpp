@@ -268,6 +268,7 @@ static void RemoveTitlebarFilter() {
 #ifdef YUZU_CRASH_DUMPS
 #include "yuzu/breakpad.h"
 #endif
+#include "yuzu/mod_aspect_sync.h" // custom build: ultrawide mod aspect sync
 
 using namespace Common::Literals;
 
@@ -1075,6 +1076,7 @@ void MainWindow::InitializeWidgets() {
 #endif
     render_window = new GRenderWindow(this, emu_thread.get(), input_subsystem, *QtCommon::system);
     render_window->hide();
+    ModAspectSync::Install(this, render_window, *QtCommon::system); // custom build
 
     game_list = new GameList(QtCommon::vfs, QtCommon::provider.get(), *play_time_manager,
                              *QtCommon::system, this);
@@ -2084,6 +2086,8 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     }
 
     Settings::LogSettings();
+
+    ModAspectSync::BeforeBoot(title_id, this); // custom build: mod file ratio for this boot
 
     if (UISettings::values.select_user_on_boot && !user_flag_cmd_line) {
         const Core::Frontend::ProfileSelectParameters parameters{

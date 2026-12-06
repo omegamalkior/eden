@@ -379,6 +379,9 @@ struct Values {
                                                       Specialization::Default,
                                                       true,
                                                       true};
+    // Custom build: keeps the ratio of aspect / ultrawide mods in step with the render area and
+    // aspect_ratio, driven by aspect_sync/*.json descriptors (see src/yuzu/mod_aspect_sync.cpp).
+    Setting<bool> mod_aspect_sync{linkage, true, "mod_aspect_sync", Category::Renderer};
 
     SwitchableSetting<AntiAliasing> anti_aliasing{linkage,
                                                   AntiAliasing::None,
