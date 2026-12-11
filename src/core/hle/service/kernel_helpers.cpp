@@ -10,6 +10,7 @@
 #include "core/hle/kernel/k_resource_limit.h"
 #include "core/hle/kernel/k_scoped_resource_reservation.h"
 #include "core/hle/service/kernel_helpers.h"
+#include "core/savestate_hooks.h"
 
 namespace Service::KernelHelpers {
 
@@ -60,6 +61,7 @@ Kernel::KEvent* ServiceContext::CreateEvent(std::string&& name) {
 
     // Register the event.
     Kernel::KEvent::Register(kernel, event);
+    Core::SaveStateHooks::NameObject(event, name);
 
     return event;
 }

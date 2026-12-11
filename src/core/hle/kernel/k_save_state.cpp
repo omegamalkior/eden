@@ -747,6 +747,7 @@ void SaveStateAccess::CollectRegions(KernelCore& kernel,
 }
 
 bool SaveStateAccess::Save(Core::System& system, std::string& message, bool require_quiescent) {
+    Core::SaveStateHooks::TraceMark("SAVE");
     JoinFileWriter();
     std::scoped_lock lock{g_mutex};
     if (!system.IsPoweredOn() || !system.IsPaused()) {
@@ -757,6 +758,14 @@ bool SaveStateAccess::Save(Core::System& system, std::string& message, bool requ
     KProcess* const app = kernel.ApplicationProcess();
     if (app == nullptr) {
         message = "no application process";
+        return false;
+    }
+    // A video (title screen background, movie cutscene) is decoded by game threads that do not
+    // pick up again after a load: the game then freezes at the next screen change. Refuse, so a
+    // good state is never replaced by one that cannot be used.
+    if (system.GetNVDECActive()) {
+        message = "not saved: a video is playing here (title screen or movie), and a state made "
+                  "now would freeze the game after loading. Save again once you are in the game";
         return false;
     }
 
@@ -909,6 +918,7 @@ bool SaveStateAccess::Load(Core::System& system, std::string& message) {
 }
 
 bool SaveStateAccess::LoadImpl(Core::System& system, std::string& message) {
+    Core::SaveStateHooks::TraceMark("LOAD");
     if (!g_snapshot) {
         message = "no save state in this session";
         return false;
@@ -2023,9 +2033,11 @@ std::string SaveStateAccess::ThreadReport(Core::System& system) {
         if (auto* const event = object->DynamicCast<KReadableEvent*>(); event != nullptr) {
             const KEvent* const parent = event->GetParent();
             const KProcess* const owner = parent != nullptr ? parent->GetOwner() : nullptr;
-            text += fmt::format(" signaled={} owner={} at +{:#x}", event->m_is_signaled ? 1 : 0,
+            text += fmt::format(" signaled={} owner={} at +{:#x} name={}",
+                                event->m_is_signaled ? 1 : 0,
                                 owner != nullptr ? owner->GetName() : "?",
-                                reinterpret_cast<uintptr_t>(parent) & 0xFFFFFFFF);
+                                reinterpret_cast<uintptr_t>(parent) & 0xFFFFFFFF,
+                                Core::SaveStateHooks::ObjectName(parent));
         } else if (auto* const waited = object->DynamicCast<KThread*>(); waited != nullptr) {
             text += fmt::format(" T{}", waited->GetThreadId());
         } else {
@@ -2052,6 +2064,25 @@ std::string SaveStateAccess::ThreadReport(Core::System& system) {
                         thread->m_wait_queue != nullptr ? 1 : 0, thread->m_save_state_wait_mode,
                         static_cast<s32>(sp.disable_count), thread->m_core_id);
 
+        // Guest call stack (frame pointer chain).
+        {
+            out += "    stack:";
+            u64 fp = thread->m_thread_context.fp;
+            for (int depth = 0; depth < 14 && fp != 0 && (fp & 7) == 0; ++depth) {
+                if (!memory.IsValidVirtualAddressRange(fp, 16)) {
+                    break;
+                }
+                const u64 next = memory.Read64(fp);
+                const u64 ret = memory.Read64(fp + 8);
+                out += fmt::format(" {:#x}", ret);
+                if (next <= fp) {
+                    break;
+                }
+                fp = next;
+            }
+            out += "\n";
+        }
+
         // What is it waiting for?
         const ThreadState base = thread->m_thread_state.load() & ThreadState::Mask;
         if (base != ThreadState::Waiting || !sp.is_calling_svc) {
@@ -2059,8 +2090,12 @@ std::string SaveStateAccess::ThreadReport(Core::System& system) {
         }
         const auto& ctx = thread->m_thread_context;
         if (sp.current_svc_id == 0x1A) {
-            out += fmt::format("    lock at {:#x} word={:#x} owner {}\n", ctx.r[1],
-                               memory.Read32(ctx.r[1]), describe(static_cast<u32>(ctx.r[0])));
+            const auto* const lock_info = thread->m_waiting_lock_info;
+            const KThread* const real_owner = lock_info != nullptr ? lock_info->GetOwner() : nullptr;
+            out += fmt::format("    lock at {:#x} word={:#x} owner {} (kernel says T{})\n", ctx.r[1],
+                               memory.Read32(ctx.r[1]), describe(static_cast<u32>(ctx.r[0])),
+                               real_owner != nullptr ? static_cast<s64>(real_owner->GetThreadId())
+                                                     : -1);
         } else if (sp.current_svc_id == 0x18) {
             const s32 count = static_cast<s32>(ctx.r[2]);
             for (s32 n = 0; n < count && n < 16; ++n) {
@@ -2099,6 +2134,10 @@ std::string SaveStateAccess::ThreadReport(Core::System& system) {
         }
     }
 
+    out += Core::SaveStateHooks::ReportAll();
+    if (Core::SaveStateHooks::TraceOn()) {
+        out += Core::SaveStateHooks::TraceDump();
+    }
     out += "HANDLES\n";
     for (s32 n = 0; n < static_cast<s32>(table.m_table_size); ++n) {
         if (table.m_objects[n] != nullptr) {

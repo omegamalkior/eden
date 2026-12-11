@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <mutex>
 
@@ -47,10 +50,127 @@ void Register(const std::string& name, const void* owner, SaveFn save, LoadFn lo
     Entries().push_back(Entry{name, owner, std::move(save), std::move(load)});
 }
 
+namespace {
+struct Report {
+    const void* owner;
+    std::function<std::string()> fn;
+};
+std::vector<Report>& Reports() {
+    static std::vector<Report> reports;
+    return reports;
+}
+} // namespace
+
+void RegisterReport(const void* owner, std::function<std::string()> fn) {
+    std::scoped_lock lk{g_hooks_mutex};
+    Reports().push_back(Report{owner, std::move(fn)});
+}
+
+namespace {
+std::map<const void*, std::string>& ObjectNames() {
+    static std::map<const void*, std::string> names;
+    return names;
+}
+} // namespace
+
+void NameObject(const void* object, const std::string& name) {
+    std::scoped_lock lk{g_hooks_mutex};
+    ObjectNames()[object] = name;
+}
+
+std::string ObjectName(const void* object) {
+    std::scoped_lock lk{g_hooks_mutex};
+    const auto it = ObjectNames().find(object);
+    return it != ObjectNames().end() ? it->second : std::string{};
+}
+
+namespace {
+struct TraceEntry {
+    s64 us;
+    u64 thread_id;
+    u32 svc;
+    bool exit;
+    u64 a, b, c, d;
+    const char* mark;
+};
+std::mutex g_trace_mutex;
+std::vector<TraceEntry> g_trace;
+std::size_t g_trace_pos = 0;
+constexpr std::size_t TraceSize = 60000;
+s64 TraceNow() {
+    return std::chrono::duration_cast<std::chrono::microseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+void TracePush(const TraceEntry& e) {
+    std::scoped_lock lk{g_trace_mutex};
+    if (g_trace.size() < TraceSize) {
+        g_trace.push_back(e);
+    } else {
+        g_trace[g_trace_pos] = e;
+    }
+    g_trace_pos = (g_trace_pos + 1) % TraceSize;
+}
+} // namespace
+
+bool TraceOn() {
+    static const bool on = std::getenv("EDEN_SS_TRACE") != nullptr;
+    return on;
+}
+
+void TraceSvc(u64 thread_id, u32 svc, bool exit, u64 a, u64 b, u64 c, u64 d) {
+    TracePush(TraceEntry{TraceNow(), thread_id, svc, exit, a, b, c, d, nullptr});
+}
+
+void TraceMark(const char* text) {
+    if (TraceOn()) {
+        TracePush(TraceEntry{TraceNow(), 0, 0, false, 0, 0, 0, 0, text});
+    }
+}
+
+std::string TraceDump() {
+    std::scoped_lock lk{g_trace_mutex};
+    std::string out = "TRACE\n";
+    const std::size_t n = g_trace.size();
+    const std::size_t start = n < TraceSize ? 0 : g_trace_pos;
+    char line[200];
+    for (std::size_t i = 0; i < n; ++i) {
+        const TraceEntry& e = g_trace[(start + i) % n];
+        if (e.mark != nullptr) {
+            std::snprintf(line, sizeof(line), "%lld MARK %s\n", static_cast<long long>(e.us),
+                          e.mark);
+        } else {
+            std::snprintf(line, sizeof(line), "%lld T%llu %s%x %llx %llx %llx %llx\n",
+                          static_cast<long long>(e.us),
+                          static_cast<unsigned long long>(e.thread_id), e.exit ? "<" : ">", e.svc,
+                          static_cast<unsigned long long>(e.a),
+                          static_cast<unsigned long long>(e.b),
+                          static_cast<unsigned long long>(e.c),
+                          static_cast<unsigned long long>(e.d));
+        }
+        out += line;
+    }
+    return out;
+}
+
+std::string ReportAll() {
+    std::vector<Report> copy;
+    {
+        std::scoped_lock lk{g_hooks_mutex};
+        copy = Reports();
+    }
+    std::string out;
+    for (const Report& r : copy) {
+        out += r.fn();
+    }
+    return out;
+}
+
 void Unregister(const void* owner) {
     std::scoped_lock lk{g_hooks_mutex};
     std::erase_if(Entries(), [owner](const Entry& e) { return e.owner == owner; });
     std::erase_if(Posts(), [owner](const Post& e) { return e.owner == owner; });
+    std::erase_if(Reports(), [owner](const Report& e) { return e.owner == owner; });
 }
 
 std::vector<Blob> SaveAll() {

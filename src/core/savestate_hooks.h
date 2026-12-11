@@ -98,6 +98,18 @@ void Relocate(T*& pointer) {
 /// Runs after every component has loaded its part.
 void RegisterPost(const void* owner, std::function<void()> fn);
 
+/// Diagnostics: components describe their live state for the test harness's thread report.
+void RegisterReport(const void* owner, std::function<std::string()> fn);
+std::string ReportAll();
+/// Diagnostics: a ring of recent system calls (only when EDEN_SS_TRACE is set).
+bool TraceOn();
+void TraceSvc(u64 thread_id, u32 svc, bool exit, u64 a, u64 b, u64 c, u64 d);
+void TraceMark(const char* text);
+std::string TraceDump();
+/// Diagnostics: a name for a host-created kernel object (service events, mostly).
+void NameObject(const void* object, const std::string& name);
+std::string ObjectName(const void* object);
+
 /// Remarks from components while loading; shown with the load result.
 void Note(const std::string& text);
 /// True once a state file has been loaded into this process.

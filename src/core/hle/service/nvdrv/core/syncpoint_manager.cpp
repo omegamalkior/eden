@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: 2022 Skyline Team and Contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <string>
+
 #include "common/assert.h"
 #include "core/hle/service/nvdrv/core/syncpoint_manager.h"
 #include "core/savestate_hooks.h"
@@ -44,7 +46,23 @@ SyncpointManager::SyncpointManager(Tegra::Host1x::Host1x& host1x_) : host1x{host
                 sp.counter_max.store(counter_max);
                 host1x.GetSyncpointManager().SaveStateSet(id, target);
             }
-        });
+        });    Core::SaveStateHooks::RegisterReport(this, [this] {
+        std::scoped_lock lk{reservation_lock};
+        std::string out = "SYNCPOINTS\n";
+        for (u32 id = 0; id < SyncpointCount; ++id) {
+            const auto& sp = syncpoints[id];
+            const u32 guest = host1x.GetSyncpointManager().GetGuestSyncpointValue(id);
+            const u32 host = host1x.GetSyncpointManager().GetHostSyncpointValue(id);
+            if (!sp.reserved && guest == 0 && host == 0) {
+                continue;
+            }
+            out += "  " + std::to_string(id) + ": reserved=" + std::to_string(sp.reserved ? 1 : 0) +
+                   " min=" + std::to_string(sp.counter_min.load()) +
+                   " max=" + std::to_string(sp.counter_max.load()) +
+                   " guest=" + std::to_string(guest) + " host=" + std::to_string(host) + "\n";
+        }
+        return out;
+    });
 
     constexpr u32 VBlank0SyncpointId{26};
     constexpr u32 VBlank1SyncpointId{27};

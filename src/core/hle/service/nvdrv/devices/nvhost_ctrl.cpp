@@ -84,7 +84,29 @@ nvhost_ctrl::nvhost_ctrl(Core::System& system_, EventInterface& events_interface
             if (changed != 0) {
                 Core::SaveStateHooks::Note(std::to_string(changed) + " driver events re-pointed");
             }
-        });
+        });    Core::SaveStateHooks::RegisterReport(this, [this] {
+        auto lock = NvEventsLock();
+        std::string out = "NVCTRL EVENTS mask=" + std::to_string(events_mask) + "\n";
+        for (std::size_t slot = 0; slot < events.size(); ++slot) {
+            const auto& event = events[slot];
+            if (!event.registered) {
+                continue;
+            }
+            out += "  slot " + std::to_string(slot) + ": status=" +
+                   std::to_string(static_cast<u32>(event.status.load())) +
+                   " fails=" + std::to_string(event.fails) +
+                   " syncpt=" + std::to_string(event.assigned_syncpt) +
+                   " value=" + std::to_string(event.assigned_value) + " kevent=+" +
+                   std::to_string(reinterpret_cast<uintptr_t>(event.kevent) & 0xFFFFFFFF) +
+                   " signaled=" +
+                   std::to_string(event.kevent != nullptr &&
+                                          event.kevent->GetReadableEvent().IsSignaled()
+                                      ? 1
+                                      : 0) +
+                   "\n";
+        }
+        return out;
+    });
 }
 
 nvhost_ctrl::~nvhost_ctrl() {

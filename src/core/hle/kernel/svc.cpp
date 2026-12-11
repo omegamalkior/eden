@@ -12,6 +12,7 @@
 #include "core/core.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/svc.h"
+#include "core/savestate_hooks.h"
 
 namespace Kernel::Svc {
 
@@ -2507,6 +2508,14 @@ void Call(Core::System& system, u32 imm) {
         sp.current_svc_id = static_cast<u8>(imm);
         sp.is_calling_svc = true;
     }
+    const bool trace_this = Core::SaveStateHooks::TraceOn() &&
+                            (imm == 0xB || (imm >= 0x18 && imm <= 0x1D) || imm == 0x34 ||
+                             imm == 0x35);
+    const u64 trace_thread = trace_this ? GetCurrentThread(kernel).GetThreadId() : 0;
+    if (trace_this) {
+        Core::SaveStateHooks::TraceSvc(trace_thread, imm, false, args[0], args[1], args[2],
+                                       args[3]);
+    }
     LOG_TRACE(Kernel_SVC, "{} [0]={:#x} [1]={:#x} [2]={:#x} [3]={:#x} [4]={:#x} [5]={:#x} [6]={:#x}",
         imm, GetArg32(args, 0), GetArg32(args, 1), GetArg32(args, 2),
         GetArg32(args, 3), GetArg32(args, 4), GetArg32(args, 5), GetArg32(args, 6));
@@ -2517,6 +2526,10 @@ void Call(Core::System& system, u32 imm) {
         Call32(system, imm, args);
     //kernel.ExitSVCProfile();
     kernel.CurrentPhysicalCore().LoadSvcArguments(process, args);
+    if (trace_this) {
+        Core::SaveStateHooks::TraceSvc(trace_thread, imm, true, args[0], args[1], args[2],
+                                       args[3]);
+    }
     // Save state support: the call is complete and its results are stored, so a suspension that
     // was requested while it ran can take effect now.
     {
