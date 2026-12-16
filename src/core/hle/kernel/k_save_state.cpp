@@ -7,6 +7,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -94,9 +95,10 @@ constexpr unsigned PausedWorkers = 12;
 template <typename F>
 void ParallelFor(std::size_t count, F&& fn, unsigned max_workers = 6) {
     const unsigned hw = std::thread::hardware_concurrency();
-    const unsigned workers = max_workers <= 6 ? std::clamp<unsigned>(hw / 2, 1, 6)
-                                              : std::clamp<unsigned>(hw > 2 ? hw - 2 : 1, 1,
-                                                                     max_workers);
+    const unsigned workers =
+        max_workers <= 6 ? std::clamp<unsigned>(hw / 2, 1, 6)
+                         : std::clamp<unsigned>(hw > 2 ? hw - 2 : 1, 1,
+                                                (std::min)(max_workers, PausedWorkers));
     if (workers <= 1 || count < 64) {
         for (std::size_t i = 0; i < count; ++i) {
             fn(i);
@@ -104,25 +106,45 @@ void ParallelFor(std::size_t count, F&& fn, unsigned max_workers = 6) {
         return;
     }
     std::atomic<std::size_t> next{0};
-    const auto body = [&next, &fn, count] {
-        for (;;) {
-            const std::size_t begin = next.fetch_add(32, std::memory_order_relaxed);
-            if (begin >= count) {
-                return;
+    std::atomic<bool> stopped{false};
+    std::exception_ptr failure;
+    const auto body = [&] {
+        try {
+            while (!stopped.load(std::memory_order_relaxed)) {
+                const std::size_t begin = next.fetch_add(32, std::memory_order_relaxed);
+                if (begin >= count) {
+                    return;
+                }
+                const std::size_t end = (std::min)(begin + 32, count);
+                for (std::size_t i = begin; i < end; ++i) {
+                    fn(i);
+                }
             }
-            const std::size_t end = (std::min)(begin + 32, count);
-            for (std::size_t i = begin; i < end; ++i) {
-                fn(i);
+        } catch (...) {
+            // Only the first failing worker writes this slot. Joining all workers
+            // makes it safe to read the exception on the caller's thread.
+            if (!stopped.exchange(true, std::memory_order_relaxed)) {
+                failure = std::current_exception();
             }
         }
     };
-    std::vector<std::thread> threads;
-    for (unsigned t = 1; t < workers; ++t) {
-        threads.emplace_back(body);
+    // A thread pool is optional. Finish the queue on the threads we have if
+    // the host cannot start another one, including during a RAM restore.
+    std::array<std::thread, PausedWorkers - 1> threads;
+    unsigned started = 0;
+    for (; started + 1 < workers; ++started) {
+        try {
+            threads[started] = std::thread(body);
+        } catch (const std::exception&) {
+            break;
+        }
     }
     body();
-    for (auto& t : threads) {
-        t.join();
+    for (unsigned i = 0; i < started; ++i) {
+        threads[i].join();
+    }
+    if (failure) {
+        std::rethrow_exception(failure);
     }
 }
 
@@ -796,7 +818,7 @@ void SaveStateAccess::CollectRegions(KernelCore& kernel,
                       sizeof(gsc.m_priority_queue));
 }
 
-bool SaveStateAccess::Save(Core::System& system, std::string& message, bool require_quiescent) {
+bool SaveStateAccess::Save(Core::System& system, std::string& message, bool require_quiescent) try {
     std::scoped_lock transaction{g_file_transaction};
     Core::SaveStateHooks::TraceMark("SAVE");
     if (const auto failure = JoinFileWriter(); !failure.empty()) {
@@ -862,6 +884,11 @@ bool SaveStateAccess::Save(Core::System& system, std::string& message, bool requ
     }
     const std::vector<KProcess*> processes = kernel.SaveStateGetProcesses();
     std::vector<KAutoObject*> acquired;
+    SCOPE_EXIT {
+        for (auto* const opened : acquired) {
+            opened->Close();
+        }
+    };
     std::size_t pinned = 0;
     for (KProcess* process : processes) {
         auto& table = process->m_handle_table;
@@ -874,26 +901,15 @@ bool SaveStateAccess::Save(Core::System& system, std::string& message, bool requ
             if (!snap->pinned_objects.insert(object).second) {
                 continue;
             }
+            acquired.push_back(object);
             if (!object->Open()) {
-                // Undo only references taken by this attempt. The previous capture is intact.
-                for (auto* const opened : acquired) {
-                    opened->Close();
-                }
+                acquired.pop_back();
                 message = "busy: a handle was released during capture";
                 return false;
             }
-            acquired.push_back(object);
         }
     }
 
-    // The previous state is replaced from here on. Its memory blocks are used again for the new
-    // one: fresh blocks would have to be paged in by Windows first, which costs more than the
-    // copy itself.
-    std::vector<std::unique_ptr<u8[]>> recycled;
-    if (g_snapshot) {
-        recycled = std::move(g_snapshot->chunks);
-    }
-    g_snapshot.reset();
     std::size_t stacks = 0;
     std::size_t stack_bytes = 0;
     for (KThread* thread : threads) {
@@ -949,41 +965,57 @@ bool SaveStateAccess::Save(Core::System& system, std::string& message, bool requ
     snap->chunks.resize(num_chunks);
     std::atomic<std::size_t> used_chunks_counter{0};
     const s64 copy_start = NowMs();
-    {
-        Snapshot* const sp = snap.get();
-        recycled.resize(num_chunks);
+    // Do not overwrite the previous capture until all new allocations have
+    // succeeded. Reuse its populated blocks without a second full-sized copy.
+    Snapshot* const previous = g_snapshot.get();
+    std::vector<u8> reuse(num_chunks);
+    ParallelFor(
+        num_chunks,
+        [&](std::size_t i) {
+            const u8* const bytes = mem + i * ChunkSize;
+            if (IsZeroChunk(bytes, ChunkSize)) {
+                return;
+            }
+            if (previous && i < previous->chunks.size() && previous->chunks[i]) {
+                reuse[i] = 1;
+            } else {
+                snap->chunks[i] = std::make_unique_for_overwrite<u8[]>(ChunkSize);
+                std::memcpy(snap->chunks[i].get(), bytes, ChunkSize);
+            }
+            used_chunks_counter.fetch_add(1, std::memory_order_relaxed);
+        },
+        PausedWorkers);
+    const std::size_t used_chunks = used_chunks_counter.load();
+    if (previous) {
         ParallelFor(
             num_chunks,
-            [sp, mem, &used_chunks_counter, &recycled](std::size_t i) {
-                const u8* const p = mem + i * ChunkSize;
-                if (IsZeroChunk(p, ChunkSize)) {
-                    return;
+            [&](std::size_t i) noexcept {
+                if (reuse[i]) {
+                    snap->chunks[i] = std::move(previous->chunks[i]);
+                    std::memcpy(snap->chunks[i].get(), mem + i * ChunkSize, ChunkSize);
                 }
-                if (recycled[i]) {
-                    sp->chunks[i] = std::move(recycled[i]);
-                } else {
-                    sp->chunks[i] = std::make_unique_for_overwrite<u8[]>(ChunkSize);
-                }
-                std::memcpy(sp->chunks[i].get(), p, ChunkSize);
-                used_chunks_counter.fetch_add(1, std::memory_order_relaxed);
             },
             PausedWorkers);
     }
-    const std::size_t used_chunks = used_chunks_counter.load();
+    acquired.clear();
+    g_snapshot = std::move(snap);
+    const auto& captured = *g_snapshot;
     const s64 copy_ms = NowMs() - copy_start;
 
     std::size_t region_bytes = 0;
-    for (const auto& r : snap->regions) {
+    for (const auto& r : captured.regions) {
         region_bytes += r.data.size();
     }
     message = fmt::format("saved: {} MB RAM, {} threads ({} stacks, {} KB), {} KB kernel state, "
                           "{} pinned handles, {} mapping runs",
-                          used_chunks, snap->threads.size(), stacks, stack_bytes / 1024,
-                          region_bytes / 1024, pinned, snap->layout.size() / 4);
+                          used_chunks, captured.threads.size(), stacks, stack_bytes / 1024,
+                          region_bytes / 1024, pinned, captured.layout.size() / 4);
     message += fmt::format(", copy {} ms", copy_ms);
     LOG_INFO(Core, "SaveState: {}", message);
-    g_snapshot = std::move(snap);
     return true;
+} catch (const std::bad_alloc&) {
+    message = "Not enough memory for the checkpoint. No file was replaced.";
+    return false;
 }
 
 bool SaveStateAccess::Load(Core::System& system, std::string& message) {
@@ -2589,6 +2621,9 @@ bool SaveStateAccess::SaveToFile(Core::System& system, const std::string& path,
             present[i] = ws.chunks[i] ? 1 : 0;
         }
         WriteVec(f, present);
+        if (!f) {
+            return "writing the checkpoint header failed";
+        }
         {
             // Compressed in batches on a few threads, written in order.
             std::vector<std::size_t> used;
@@ -2616,6 +2651,9 @@ bool SaveStateAccess::SaveToFile(Core::System& system, const std::string& path,
                     } else {
                         f.write(reinterpret_cast<const char*>(packed[k].data()),
                                 static_cast<std::streamsize>(size));
+                    }
+                    if (!f) {
+                        return "writing the checkpoint memory failed";
                     }
                 }
             }
@@ -2907,25 +2945,30 @@ bool SaveStateAccess::LoadFromFile(Core::System& system, const std::string& path
         f.seekg(static_cast<std::streamoff>(pos));
         std::atomic<bool> bad{false};
         Snapshot* const sp = snap.get();
-        ParallelFor(
-            used.size(),
-            [&](std::size_t k) {
-                const u8* const src = view.data + where[k].first;
-                const u32 size = where[k].second;
-                auto block = std::make_unique_for_overwrite<u8[]>(ChunkSize);
-                if (size == ChunkSize) {
-                    std::memcpy(block.get(), src, ChunkSize);
-                } else {
-                    // Straight into the block (no temporary copy).
-                    const std::size_t got = ZSTD_decompress(block.get(), ChunkSize, src, size);
-                    if (ZSTD_isError(got) || got != ChunkSize) {
-                        bad.store(true);
-                        return;
+        try {
+            ParallelFor(
+                used.size(),
+                [&](std::size_t k) {
+                    const u8* const src = view.data + where[k].first;
+                    const u32 size = where[k].second;
+                    auto block = std::make_unique_for_overwrite<u8[]>(ChunkSize);
+                    if (size == ChunkSize) {
+                        std::memcpy(block.get(), src, ChunkSize);
+                    } else {
+                        // Straight into the block (no temporary copy).
+                        const std::size_t got = ZSTD_decompress(block.get(), ChunkSize, src, size);
+                        if (ZSTD_isError(got) || got != ChunkSize) {
+                            bad.store(true);
+                            return;
+                        }
                     }
-                }
-                sp->chunks[used[k]] = std::move(block);
-            },
-            PausedWorkers);
+                    sp->chunks[used[k]] = std::move(block);
+                },
+                PausedWorkers);
+        } catch (const std::bad_alloc&) {
+            message = "Not enough memory to read the checkpoint.";
+            return false;
+        }
         if (bad.load()) {
             message = "state file is damaged (memory block)";
             return false;
