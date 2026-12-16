@@ -325,13 +325,19 @@ struct FileView {
                 }
             }
         }
+        // No view was established. Release both handles before the fallback
+        // allocates, since a failed constructor does not run ~FileView().
+        CloseHandles();
 #endif
         std::ifstream in(path, std::ios::binary | std::ios::ate);
         if (!in) {
             return;
         }
-        const auto length = static_cast<std::size_t>(in.tellg());
-        in.seekg(0);
+        const auto end = in.tellg();
+        if (end <= 0 || !in.seekg(0)) {
+            return;
+        }
+        const auto length = static_cast<std::size_t>(end);
         fallback.resize(length);
         in.read(reinterpret_cast<char*>(fallback.data()), static_cast<std::streamsize>(length));
         if (in) {
@@ -344,12 +350,7 @@ struct FileView {
         if (data != nullptr && fallback.empty()) {
             UnmapViewOfFile(data);
         }
-        if (mapping != nullptr) {
-            CloseHandle(mapping);
-        }
-        if (file != INVALID_HANDLE_VALUE) {
-            CloseHandle(file);
-        }
+        CloseHandles();
 #endif
     }
     FileView(const FileView&) = delete;
@@ -358,6 +359,16 @@ struct FileView {
 private:
     std::vector<u8> fallback;
 #ifdef _WIN32
+    void CloseHandles() noexcept {
+        if (mapping != nullptr) {
+            CloseHandle(mapping);
+            mapping = nullptr;
+        }
+        if (file != INVALID_HANDLE_VALUE) {
+            CloseHandle(file);
+            file = INVALID_HANDLE_VALUE;
+        }
+    }
     HANDLE file{INVALID_HANDLE_VALUE};
     HANDLE mapping{};
 #endif
@@ -380,6 +391,7 @@ bool ReplaceEvenIfOpen(const std::string& from, const std::string& to) {
     if (file == INVALID_HANDLE_VALUE) {
         return false;
     }
+    SCOPE_EXIT { CloseHandle(file); };
     // FILE_RENAME_INFO with the "Ex" flags: replace if it exists (1), POSIX semantics (2).
     const std::size_t name_bytes = target.size() * sizeof(wchar_t);
     std::vector<u8> buffer(sizeof(FILE_RENAME_INFO) + name_bytes + sizeof(wchar_t));
@@ -390,7 +402,6 @@ bool ReplaceEvenIfOpen(const std::string& from, const std::string& to) {
     std::memcpy(info->FileName, target.data(), name_bytes);
     const BOOL ok = SetFileInformationByHandle(file, static_cast<FILE_INFO_BY_HANDLE_CLASS>(22),
                                                info, static_cast<DWORD>(buffer.size()));
-    CloseHandle(file);
     return ok != 0;
 #else
     (void)from;
