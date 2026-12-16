@@ -295,7 +295,7 @@ std::unique_ptr<Snapshot> g_snapshot;
 std::size_t g_last_adopted = 0;
 
 // Serialize joining the old writer, choosing a snapshot, and starting the next writer.
-// SaveToFile also calls Save. The background writer never takes this lock.
+// SaveToFile also calls Capture. The background writer never takes this lock.
 std::recursive_mutex g_file_transaction;
 std::thread g_file_writer;
 std::string g_file_writer_error;
@@ -818,7 +818,13 @@ void SaveStateAccess::CollectRegions(KernelCore& kernel,
                       sizeof(gsc.m_priority_queue));
 }
 
-bool SaveStateAccess::Save(Core::System& system, std::string& message, bool require_quiescent) try {
+bool SaveStateAccess::Save(Core::System& system, std::string& message, bool require_quiescent) {
+    return Capture(system, message, require_quiescent, [](Snapshot&) {});
+}
+
+template <typename Prepare>
+bool SaveStateAccess::Capture(Core::System& system, std::string& message, bool require_quiescent,
+                              Prepare&& prepare) try {
     std::scoped_lock transaction{g_file_transaction};
     Core::SaveStateHooks::TraceMark("SAVE");
     if (const auto failure = JoinFileWriter(); !failure.empty()) {
@@ -986,6 +992,9 @@ bool SaveStateAccess::Save(Core::System& system, std::string& message, bool requ
         },
         PausedWorkers);
     const std::size_t used_chunks = used_chunks_counter.load();
+    // Host metadata and the retry closure can allocate too. If either fails,
+    // discard only the new pins and blocks. Leave the last snapshot intact.
+    prepare(*snap);
     if (previous) {
         ParallelFor(
             num_chunks,
@@ -999,22 +1008,27 @@ bool SaveStateAccess::Save(Core::System& system, std::string& message, bool requ
     }
     acquired.clear();
     g_snapshot = std::move(snap);
-    const auto& captured = *g_snapshot;
-    const s64 copy_ms = NowMs() - copy_start;
+    // Publication is now possible. A diagnostic allocation must not undo a capture.
+    try {
+        const auto& captured = *g_snapshot;
+        const s64 copy_ms = NowMs() - copy_start;
 
-    std::size_t region_bytes = 0;
-    for (const auto& r : captured.regions) {
-        region_bytes += r.data.size();
+        std::size_t region_bytes = 0;
+        for (const auto& r : captured.regions) {
+            region_bytes += r.data.size();
+        }
+        message = fmt::format("saved: {} MB RAM, {} threads ({} stacks, {} KB), {} KB kernel state, "
+                              "{} pinned handles, {} mapping runs",
+                              used_chunks, captured.threads.size(), stacks, stack_bytes / 1024,
+                              region_bytes / 1024, pinned, captured.layout.size() / 4);
+        message += fmt::format(", copy {} ms", copy_ms);
+        LOG_INFO(Core, "SaveState: {}", message);
+    } catch (const std::bad_alloc&) {
+        message = "saved";
     }
-    message = fmt::format("saved: {} MB RAM, {} threads ({} stacks, {} KB), {} KB kernel state, "
-                          "{} pinned handles, {} mapping runs",
-                          used_chunks, captured.threads.size(), stacks, stack_bytes / 1024,
-                          region_bytes / 1024, pinned, captured.layout.size() / 4);
-    message += fmt::format(", copy {} ms", copy_ms);
-    LOG_INFO(Core, "SaveState: {}", message);
     return true;
 } catch (const std::bad_alloc&) {
-    message = "Not enough memory for the checkpoint. No file was replaced.";
+    message = "Low memory";
     return false;
 }
 
@@ -2483,75 +2497,14 @@ static bool StartFileWriter(std::string& message) {
     return true;
 }
 
-bool SaveStateAccess::SaveToFile(Core::System& system, const std::string& path,
-                                 std::string& message, bool* retrying) {
-    std::scoped_lock transaction{g_file_transaction};
-    if (retrying) {
-        *retrying = false;
-    }
-    if (!system.IsPoweredOn() || !system.IsPaused()) {
-        message = "emulation is not paused";
-        return false;
-    }
-    if (const auto failure = JoinFileWriter(); !failure.empty()) {
-        std::scoped_lock lock{g_mutex};
-        const auto* app = system.Kernel().ApplicationProcess();
-        if (!g_snapshot || !g_retry_writer || g_snapshot->file_path != path || !app ||
-            app != g_snapshot->app || app->GetProgramId() != g_snapshot->program_id) {
-            message = "A checkpoint is pending in another slot. " + failure;
-            return false;
-        }
-        if (StartFileWriter(message)) {
-            if (retrying) {
-                *retrying = true;
-            }
-            message = "Retrying the previous checkpoint. The current position was not captured.";
-        }
-        return false;
-    }
-    SlotStamp previous;
-    if (!ReadSlotStamp(path, previous)) {
-        message = "Cannot confirm the current save file. Retry when it is available.";
-        return false;
-    }
-    if (!Save(system, message, true)) {
-        return false;
-    }
-    std::scoped_lock lock{g_mutex};
-    if (!g_snapshot) {
-        message = "no state captured";
-        return false;
-    }
-    Snapshot& snap = *g_snapshot;
-    auto& kernel = system.Kernel();
-    KProcess* const app = kernel.ApplicationProcess();
-    CollectFixups(system, static_cast<void*>(std::addressof(snap)));
-    snap.program_id = app->GetProgramId();
-    snap.app_addr = static_cast<u64>(reinterpret_cast<uintptr_t>(app));
-
-    // Host-side parts must be read now, while the game is paused; the file itself is written in
-    // the background (to a temporary name first, so a failed write never destroys the old file).
-    snap.blobs = Core::SaveStateHooks::SaveAll();
-    // Keep what a load from the file would read, so such a load can be served from memory.
-    snap.thread_list_raw.clear();
-    for (KThread* t : snap.thread_list) {
-        snap.thread_list_raw.push_back(static_cast<u64>(reinterpret_cast<uintptr_t>(t)));
-    }
-    snap.registered_raw.clear();
-    for (KAutoObject* o : snap.registered) {
-        snap.registered_raw.push_back(static_cast<u64>(reinterpret_cast<uintptr_t>(o)));
-    }
-    snap.registered_in_use_raw.clear();
-    for (KAutoObject* o : snap.registered_in_use) {
-        snap.registered_in_use_raw.push_back(static_cast<u64>(reinterpret_cast<uintptr_t>(o)));
-    }
-    snap.file_path = path;
-    const auto receipt = snap.receipt = std::make_shared<SlotReceipt>();
-    snap.cross_ready = true;
+static std::function<std::string(bool&)> MakeFileWriter(const Snapshot& snap,
+                                                        const std::string& path,
+                                                        const SlotStamp& previous) {
+    const auto receipt = snap.receipt;
     const Snapshot* const snap_ptr = std::addressof(snap);
     // Only the joined writer owns the unconfirmed stamp. If reopening the newly
     // published file fails, F5 retries that check without replacing any file.
-    g_retry_writer = [snap_ptr, path, previous, receipt, unconfirmed = SlotStamp{}](
+    return [snap_ptr, path, previous, receipt, unconfirmed = SlotStamp{}](
                          bool& conflict) mutable -> std::string {
         const auto confirm = [&]() -> std::string {
             SlotStamp published;
@@ -2771,17 +2724,88 @@ bool SaveStateAccess::SaveToFile(Core::System& system, const std::string& path,
         unconfirmed = staged;
         return confirm();
     };
+}
+
+bool SaveStateAccess::SaveToFile(Core::System& system, const std::string& path,
+                                 std::string& message, bool* retrying) {
+    std::scoped_lock transaction{g_file_transaction};
+    if (retrying) {
+        *retrying = false;
+    }
+    if (!system.IsPoweredOn() || !system.IsPaused()) {
+        message = "emulation is not paused";
+        return false;
+    }
+    if (const auto failure = JoinFileWriter(); !failure.empty()) {
+        std::scoped_lock lock{g_mutex};
+        const auto* app = system.Kernel().ApplicationProcess();
+        if (!g_snapshot || !g_retry_writer || g_snapshot->file_path != path || !app ||
+            app != g_snapshot->app || app->GetProgramId() != g_snapshot->program_id) {
+            message = "A checkpoint is pending in another slot. " + failure;
+            return false;
+        }
+        if (StartFileWriter(message)) {
+            if (retrying) {
+                *retrying = true;
+            }
+            message = "Retrying the previous checkpoint. The current position was not captured.";
+        }
+        return false;
+    }
+    SlotStamp previous;
+    if (!ReadSlotStamp(path, previous)) {
+        message = "Cannot confirm the current save file. Retry when it is available.";
+        return false;
+    }
+    std::string detail;
+    std::function<std::string(bool&)> writer;
+    const auto prepare = [&](Snapshot& snap) {
+        KProcess* const app = snap.app;
+        CollectFixups(system, static_cast<void*>(std::addressof(snap)));
+        snap.program_id = app->GetProgramId();
+        snap.app_addr = static_cast<u64>(reinterpret_cast<uintptr_t>(app));
+
+        // Host-side parts must be read now, while the game is paused; the file itself is written in
+        // the background (to a temporary name first, so a failed write never destroys the old file).
+        snap.blobs = Core::SaveStateHooks::SaveAll();
+        // Keep what a load from the file would read, so such a load can be served from memory.
+        snap.thread_list_raw.clear();
+        for (KThread* t : snap.thread_list) {
+            snap.thread_list_raw.push_back(static_cast<u64>(reinterpret_cast<uintptr_t>(t)));
+        }
+        snap.registered_raw.clear();
+        for (KAutoObject* o : snap.registered) {
+            snap.registered_raw.push_back(static_cast<u64>(reinterpret_cast<uintptr_t>(o)));
+        }
+        snap.registered_in_use_raw.clear();
+        for (KAutoObject* o : snap.registered_in_use) {
+            snap.registered_in_use_raw.push_back(static_cast<u64>(reinterpret_cast<uintptr_t>(o)));
+        }
+        snap.file_path = path;
+        snap.receipt = std::make_shared<SlotReceipt>();
+        snap.cross_ready = true;
+        std::size_t unknown = 0;
+        for (const Fixup& fx : snap.fixups) {
+            if (fx.range_id == -1) {
+                ++unknown;
+            }
+        }
+        detail = fmt::format("; writing to file ({} host pointers recorded, {} of unknown target)",
+                             snap.fixups.size(), unknown);
+        writer = MakeFileWriter(snap, path, previous);
+    };
+    if (!Capture(system, message, true, prepare)) {
+        return false;
+    }
+    g_retry_writer = std::move(writer);
     if (!StartFileWriter(message)) {
         return false;
     }
-    std::size_t unknown = 0;
-    for (const Fixup& fx : snap.fixups) {
-        if (fx.range_id == -1) {
-            ++unknown;
-        }
+    try {
+        message += detail;
+    } catch (const std::bad_alloc&) {
+        // A queued checkpoint remains pending even without the optional detail.
     }
-    message += fmt::format("; writing to file ({} host pointers recorded, {} of unknown target)",
-                           snap.fixups.size(), unknown);
     return true;
 }
 
@@ -2828,6 +2852,16 @@ bool SaveStateAccess::LoadFromFile(Core::System& system, const std::string& path
         message = "emulation is not paused";
         return false;
     }
+    if (!ReadCheckpoint(system, path, message)) {
+        return false;
+    }
+    return restore(false, NowMs() - file_start_ms);
+}
+
+// Only handle allocation failures before restoring guest memory. Once the
+// restore starts, the caller must never assume a partial restore is safe.
+bool SaveStateAccess::ReadCheckpoint(Core::System& system, const std::string& path,
+                                     std::string& message) try {
     auto& kernel = system.Kernel();
     KProcess* const app = kernel.ApplicationProcess();
     if (app == nullptr) {
@@ -2966,7 +3000,7 @@ bool SaveStateAccess::LoadFromFile(Core::System& system, const std::string& path
                 },
                 PausedWorkers);
         } catch (const std::bad_alloc&) {
-            message = "Not enough memory to read the checkpoint.";
+            message = "Low memory";
             return false;
         }
         if (bad.load()) {
@@ -3040,9 +3074,11 @@ bool SaveStateAccess::LoadFromFile(Core::System& system, const std::string& path
     snap->receipt->committed.store(true, std::memory_order_release);
     snap->cross_ready = true;
     snap->blobs = std::move(blobs);
-    const s64 read_ms = NowMs() - file_start_ms;
     g_snapshot = std::move(snap);
-    return restore(false, read_ms);
+    return true;
+} catch (const std::bad_alloc&) {
+    message = "Low memory";
+    return false;
 }
 
 void SaveStateAccess::SetThreadRebuild(bool enabled) {

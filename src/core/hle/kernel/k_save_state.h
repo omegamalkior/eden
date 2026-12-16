@@ -55,6 +55,10 @@ struct SaveStateAccess {
     static std::string ThreadReport(Core::System& system);
 
 private:
+    template <typename Prepare>
+    static bool Capture(Core::System& system, std::string& message, bool require_quiescent,
+                        Prepare&& prepare);
+    static bool ReadCheckpoint(Core::System& system, const std::string& path, std::string& message);
     static bool LoadImpl(Core::System& system, std::string& message);
     static void EnumAllSlabs(KernelCore& kernel, void* slab_infos);
     static void BuildKnownRanges(KernelCore& kernel, std::vector<std::pair<u64, u64>>& out);
