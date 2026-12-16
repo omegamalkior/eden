@@ -9,6 +9,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <system_error>
 #include <limits>
 #include <map>
@@ -30,6 +31,7 @@
 #include "common/host_memory.h"
 #include "common/logging.h"
 #include "common/page_table.h"
+#include "common/scope_exit.h"
 #include "common/zstd_compression.h"
 #include <zstd.h>
 #include "core/core.h"
@@ -160,7 +162,70 @@ struct ThreadSnap {
     std::vector<u8> stack;
 };
 
+// Local metadata only. Never serialize machine-specific file identities.
+struct SlotStamp {
+    bool present{};
+    u64 volume{}, index{}, bytes{}, written{}, changed{};
+    bool operator==(const SlotStamp&) const = default;
+};
+
+bool ReadSlotStamp(const std::string& path, SlotStamp& out) {
+    out = {};
+#ifdef _WIN32
+    const auto file = CreateFileW(std::filesystem::path(path).c_str(), FILE_READ_ATTRIBUTES | FILE_READ_DATA,
+                                  FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                  FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return GetLastError() == ERROR_FILE_NOT_FOUND;
+    }
+    BY_HANDLE_FILE_INFORMATION info{};
+    FILE_BASIC_INFO basic{};
+    const bool ok = GetFileInformationByHandle(file, &info) &&
+                    GetFileInformationByHandleEx(file, FileBasicInfo, &basic, sizeof(basic));
+    CloseHandle(file);
+    if (!ok || (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_OFFLINE |
+                                         FILE_ATTRIBUTE_REPARSE_POINT))) {
+        return false;
+    }
+    out.volume = info.dwVolumeSerialNumber;
+    out.index = (u64(info.nFileIndexHigh) << 32) | info.nFileIndexLow;
+    if (!out.index) {
+        return false;
+    }
+    out.bytes = (u64(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
+    out.written = static_cast<u64>(basic.LastWriteTime.QuadPart);
+    out.changed = static_cast<u64>(basic.ChangeTime.QuadPart);
+#else
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) {
+        return !ec;
+    }
+    out.bytes = std::filesystem::file_size(path, ec);
+    if (ec) return false;
+    out.written = static_cast<u64>(std::filesystem::last_write_time(path, ec).time_since_epoch().count());
+    if (ec) return false;
+#endif
+    out.present = true;
+    return true;
+}
+
+bool SlotUnchanged(const std::string& path, const SlotStamp& expected) {
+    SlotStamp current;
+    return ReadSlotStamp(path, current) && expected == current;
+}
+
+struct SlotReceipt {
+    SlotStamp published{};
+    std::atomic<bool> committed{false};
+    bool matches(const std::string& path) const {
+        // An in-flight or failed F5 remains recoverable from memory.
+        return !committed.load(std::memory_order_acquire) || SlotUnchanged(path, published);
+    }
+};
+
 struct Snapshot {
+    // Process-local ownership bookkeeping. Never written to the checkpoint.
+    std::unordered_set<KAutoObject*> pinned_objects;
     KProcess* app{};
     u64 process_id{};
     std::size_t mem_size{};
@@ -196,20 +261,25 @@ struct Snapshot {
     // Everything a load "from file" needs is held here too, so that loading the same state
     // again does not have to read and unpack the file again.
     bool cross_ready{};
+    // A parsed file can be cached before the first restore succeeds.
+    bool needs_graphics_rebuild{};
     std::vector<Core::SaveStateHooks::Blob> blobs;
-    u64 file_size{};
-    s64 file_time{};
+    std::string file_path;
+    std::shared_ptr<SlotReceipt> receipt;
 };
 
 std::mutex g_mutex;
 std::unique_ptr<Snapshot> g_snapshot;
 std::size_t g_last_adopted = 0;
 
-// The state file is written by a background thread so that saving does not hold up the game.
-// Everything that touches the captured state waits for that thread first.
+// Serialize joining the old writer, choosing a snapshot, and starting the next writer.
+// SaveToFile also calls Save. The background writer never takes this lock.
+std::recursive_mutex g_file_transaction;
 std::thread g_file_writer;
-std::mutex g_file_writer_mutex;
 std::string g_file_writer_error;
+std::function<std::string(bool&)> g_retry_writer;
+using WriteStatus = SaveStateAccess::FileWriteStatus;
+std::atomic<WriteStatus> g_write_status{WriteStatus::Idle};
 
 // Read-only view of a whole file. Memory-mapped on Windows; read into memory elsewhere (or if
 // mapping fails).
@@ -309,37 +379,17 @@ bool ReplaceEvenIfOpen(const std::string& from, const std::string& to) {
 
 std::atomic<s64> g_writer_wait_ms{0};
 
-void JoinFileWriter() {
-    std::scoped_lock lk{g_file_writer_mutex};
+std::string JoinFileWriter() {
     if (g_file_writer.joinable()) {
         const s64 wait_start = NowMs();
         g_file_writer.join();
         g_writer_wait_ms.fetch_add(NowMs() - wait_start);
     }
-    if (!g_file_writer_error.empty()) {
-        LOG_ERROR(Core, "SaveState: {}", g_file_writer_error);
-        g_file_writer_error.clear();
-    }
+    return g_file_writer_error;
 }
 bool g_rebuild_threads = false;
 // Set while a state made in this run is loaded the way a state file is (see LoadFromFile).
 bool g_force_cross = false;
-
-// Size and time stamp of a state file, to notice when it was replaced.
-bool StatFile(const std::string& path, u64& size, s64& time) {
-    std::error_code ec;
-    const auto file_size = std::filesystem::file_size(path, ec);
-    if (ec) {
-        return false;
-    }
-    const auto file_time = std::filesystem::last_write_time(path, ec);
-    if (ec) {
-        return false;
-    }
-    size = static_cast<u64>(file_size);
-    time = static_cast<s64>(file_time.time_since_epoch().count());
-    return true;
-}
 
 bool IsZeroChunk(const u8* p, std::size_t n) {
     u64 first{};
@@ -747,8 +797,13 @@ void SaveStateAccess::CollectRegions(KernelCore& kernel,
 }
 
 bool SaveStateAccess::Save(Core::System& system, std::string& message, bool require_quiescent) {
+    std::scoped_lock transaction{g_file_transaction};
     Core::SaveStateHooks::TraceMark("SAVE");
-    JoinFileWriter();
+    if (const auto failure = JoinFileWriter(); !failure.empty()) {
+        message = "The previous checkpoint is still in memory. Retry it first. " + failure;
+        return false;
+    }
+    g_retry_writer = {};
     std::scoped_lock lock{g_mutex};
     if (!system.IsPoweredOn() || !system.IsPaused()) {
         message = "emulation is not paused";
@@ -772,24 +827,14 @@ bool SaveStateAccess::Save(Core::System& system, std::string& message, bool requ
     // Give in-flight HLE service requests a moment to settle, and let the GPU thread finish
     // everything the game has queued (it reads commands straight from game memory).
     std::this_thread::sleep_for(std::chrono::milliseconds(40));
-    system.GPU().DrainForSaveState();
+    if (!system.GPU().DrainForSaveState()) {
+        message = "GPU work is still pending. Retry the save once it finishes";
+        return false;
+    }
 
     auto snap = std::make_unique<Snapshot>();
     snap->app = app;
     snap->process_id = app->GetProcessId();
-
-    // Pin every object referenced by a handle table so it cannot be destroyed later.
-    const std::vector<KProcess*> processes = kernel.SaveStateGetProcesses();
-    std::size_t pinned = 0;
-    for (KProcess* process : processes) {
-        auto& table = process->m_handle_table;
-        for (s32 i = 0; i < static_cast<s32>(table.m_table_size); ++i) {
-            if (KAutoObject* object = table.m_objects[i]; object != nullptr) {
-                object->Open();
-                ++pinned;
-            }
-        }
-    }
 
     // Threads and their host fiber stacks.
     std::array<KThread*, Core::Hardware::NUM_CPU_CORES> current{};
@@ -806,6 +851,41 @@ bool SaveStateAccess::Save(Core::System& system, std::string& message, bool requ
             return false;
         }
     }
+    // Do not retain handle references for a rejected busy capture.
+    // Pin every object referenced by a handle table so it cannot be destroyed later.
+    // Those references already keep the objects alive across consecutive captures.
+    // A new session or a file restore has no local ownership information to inherit.
+    const bool same_process = g_snapshot && !g_snapshot->from_file &&
+                              g_snapshot->app == app && g_snapshot->process_id == snap->process_id;
+    if (same_process) {
+        snap->pinned_objects = g_snapshot->pinned_objects;
+    }
+    const std::vector<KProcess*> processes = kernel.SaveStateGetProcesses();
+    std::vector<KAutoObject*> acquired;
+    std::size_t pinned = 0;
+    for (KProcess* process : processes) {
+        auto& table = process->m_handle_table;
+        for (s32 i = 0; i < static_cast<s32>(table.m_table_size); ++i) {
+            KAutoObject* const object = table.m_objects[i];
+            if (object == nullptr) {
+                continue;
+            }
+            ++pinned;
+            if (!snap->pinned_objects.insert(object).second) {
+                continue;
+            }
+            if (!object->Open()) {
+                // Undo only references taken by this attempt. The previous capture is intact.
+                for (auto* const opened : acquired) {
+                    opened->Close();
+                }
+                message = "busy: a handle was released during capture";
+                return false;
+            }
+            acquired.push_back(object);
+        }
+    }
+
     // The previous state is replaced from here on. Its memory blocks are used again for the new
     // one: fresh blocks would have to be paged in by Windows first, which costs more than the
     // copy itself.
@@ -907,6 +987,7 @@ bool SaveStateAccess::Save(Core::System& system, std::string& message, bool requ
 }
 
 bool SaveStateAccess::Load(Core::System& system, std::string& message) {
+    std::scoped_lock transaction{g_file_transaction};
     // No need to wait for the state file to be written: the writer and a load both only read
     // the captured state.
     std::scoped_lock lock{g_mutex};
@@ -952,7 +1033,10 @@ bool SaveStateAccess::LoadImpl(Core::System& system, std::string& message) {
     std::this_thread::sleep_for(std::chrono::milliseconds(40));
     // The GPU thread reads commands straight from game memory; it has to be idle before that
     // memory is replaced.
-    system.GPU().DrainForSaveState();
+    if (!system.GPU().DrainForSaveState()) {
+        message = "GPU work is still pending. Retry the load once it finishes";
+        return false;
+    }
 
     // A thread that is still finishing a system call keeps running while the game is paused,
     // so nothing may be touched until every game thread has settled.
@@ -1023,6 +1107,8 @@ bool SaveStateAccess::LoadImpl(Core::System& system, std::string& message) {
                p, sizeof(KPort), 4);
         }
     };
+    std::vector<KThread*> game_threads_to_replace;
+    std::vector<std::shared_ptr<Common::Fiber>> retired_game_fibers;
     if (rebuild) {
         if (!snap.quiescent) {
             message = "this save state was taken while a game thread was mid system call";
@@ -1037,9 +1123,20 @@ bool SaveStateAccess::LoadImpl(Core::System& system, std::string& message) {
                 return false;
             }
         }
+        // A late switch must reject the whole load before we detach any timers or fibers.
+        for (std::size_t core = 0; core < Core::Hardware::NUM_CPU_CORES; ++core) {
+            const auto* current = kernel.Scheduler(core).GetSchedulerCurrentThread();
+            if (current && current->GetOwnerProcess() == app && !current->IsDummyThread()) {
+                message = "busy: a game thread is still scheduled";
+                return false;
+            }
+        }
+        game_threads_to_replace.reserve(now.size());
+        retired_game_fibers.reserve(now.size());
         auto& timer = kernel.HardwareTimer();
         for (KThread* thread : now) {
             if (thread->GetOwnerProcess() == app && !thread->IsDummyThread()) {
+                game_threads_to_replace.push_back(thread);
                 KTimerTask* const task = thread;
                 if (task->GetTime() > 0) {
                     static_cast<KHardwareTimerBase&>(timer).RemoveTaskFromTree(task);
@@ -1183,6 +1280,13 @@ bool SaveStateAccess::LoadImpl(Core::System& system, std::string& message) {
     }
 
     Mark("load: ram");
+    // Restoring the thread storage overwrites its shared_ptr without releasing it.
+    // Move live owners out before the first copy. Keep the parked stacks alive
+    // until the scheduler and waiter lists have been rebuilt.
+    for (KThread* thread : game_threads_to_replace) {
+        retired_game_fibers.push_back(std::move(thread->m_host_context));
+    }
+
     // Guest RAM.
     auto& device_memory = system.DeviceMemory();
     u8* const mem = device_memory.buffer.BackingBasePointer();
@@ -2278,8 +2382,106 @@ void SaveStateAccess::CollectFixups(Core::System& system, void* snapshot) {
     }
 }
 
+// Preserve states from other games and incompatible executables. Never adopt a legacy slot.
+std::string SaveStateAccess::SlotPath(const std::string& root, u64 title, bool save) {
+    namespace fs = std::filesystem;
+    if (!title || root.empty())
+        return {};
+    const auto hex = [](u64 value) {
+        std::string result(16, '0');
+        for (int i = 15; i >= 0; --i, value >>= 4)
+            result[i] = "0123456789ABCDEF"[value & 15];
+        return result;
+    };
+    std::error_code ec;
+    fs::path base = fs::path(std::u8string(root.begin(), root.end()));
+    if (!base.is_absolute())
+        return {};
+    for (const auto& part : {std::string{"savestates"}, hex(title), hex(ExecutableId())}) {
+        base /= part;
+        if (save)
+            fs::create_directory(base, ec);
+        if (ec || !fs::is_directory(fs::symlink_status(base, ec)) || ec)
+            return {};
+#ifdef _WIN32
+        const auto attrs = GetFileAttributesW(base.c_str());
+        if (attrs == INVALID_FILE_ATTRIBUTES ||
+            (attrs & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_OFFLINE)))
+            return {};
+#endif
+    }
+    base /= "slot0.state";
+    // The existing writer uses narrow native paths. Reject lossy conversions.
+    std::string native;
+    try {
+        native = base.string();
+    } catch (const std::system_error&) {
+        return {};
+    }
+    if (fs::path(native) != base)
+        return {};
+    return native;
+}
+
+static bool StartFileWriter(std::string& message) {
+    g_write_status.store(WriteStatus::Writing);
+    try {
+        g_file_writer = std::thread([] {
+            const s64 start = NowMs();
+            bool conflict = false;
+            try {
+                g_file_writer_error = g_retry_writer(conflict);
+            } catch (...) {
+                g_file_writer_error = "writer failed";
+            }
+            if (g_file_writer_error.empty()) {
+                g_write_status.store(WriteStatus::Saved);
+                LOG_INFO(Core, "SaveState: state file written in {} ms", NowMs() - start);
+            } else {
+                g_write_status.store(conflict ? WriteStatus::Conflict : WriteStatus::Failed);
+                LOG_ERROR(Core, "SaveState: {}", g_file_writer_error);
+            }
+        });
+    } catch (const std::exception&) {
+        g_file_writer_error = "could not start the state writer";
+        g_write_status.store(WriteStatus::Failed);
+        message = g_file_writer_error;
+        return false;
+    }
+    return true;
+}
+
 bool SaveStateAccess::SaveToFile(Core::System& system, const std::string& path,
-                                 std::string& message) {
+                                 std::string& message, bool* retrying) {
+    std::scoped_lock transaction{g_file_transaction};
+    if (retrying) {
+        *retrying = false;
+    }
+    if (!system.IsPoweredOn() || !system.IsPaused()) {
+        message = "emulation is not paused";
+        return false;
+    }
+    if (const auto failure = JoinFileWriter(); !failure.empty()) {
+        std::scoped_lock lock{g_mutex};
+        const auto* app = system.Kernel().ApplicationProcess();
+        if (!g_snapshot || !g_retry_writer || g_snapshot->file_path != path || !app ||
+            app != g_snapshot->app || app->GetProgramId() != g_snapshot->program_id) {
+            message = "A checkpoint is pending in another slot. " + failure;
+            return false;
+        }
+        if (StartFileWriter(message)) {
+            if (retrying) {
+                *retrying = true;
+            }
+            message = "Retrying the previous checkpoint. The current position was not captured.";
+        }
+        return false;
+    }
+    SlotStamp previous;
+    if (!ReadSlotStamp(path, previous)) {
+        message = "Cannot confirm the current save file. Retry when it is available.";
+        return false;
+    }
     if (!Save(system, message, true)) {
         return false;
     }
@@ -2297,7 +2499,7 @@ bool SaveStateAccess::SaveToFile(Core::System& system, const std::string& path,
 
     // Host-side parts must be read now, while the game is paused; the file itself is written in
     // the background (to a temporary name first, so a failed write never destroys the old file).
-    const auto blobs = Core::SaveStateHooks::SaveAll();
+    snap.blobs = Core::SaveStateHooks::SaveAll();
     // Keep what a load from the file would read, so such a load can be served from memory.
     snap.thread_list_raw.clear();
     for (KThread* t : snap.thread_list) {
@@ -2311,133 +2513,228 @@ bool SaveStateAccess::SaveToFile(Core::System& system, const std::string& path,
     for (KAutoObject* o : snap.registered_in_use) {
         snap.registered_in_use_raw.push_back(static_cast<u64>(reinterpret_cast<uintptr_t>(o)));
     }
-    snap.blobs = blobs;
+    snap.file_path = path;
+    const auto receipt = snap.receipt = std::make_shared<SlotReceipt>();
     snap.cross_ready = true;
-    const std::string temp_path = path + ".tmp";
     const Snapshot* const snap_ptr = std::addressof(snap);
-    auto write_file = [snap_ptr, blobs, path, temp_path]() -> std::string {
+    // Only the joined writer owns the unconfirmed stamp. If reopening the newly
+    // published file fails, F5 retries that check without replacing any file.
+    g_retry_writer = [snap_ptr, path, previous, receipt, unconfirmed = SlotStamp{}](
+                         bool& conflict) mutable -> std::string {
+        const auto confirm = [&]() -> std::string {
+            SlotStamp published;
+            if (!ReadSlotStamp(path, published)) {
+                return "could not confirm the published state file";
+            }
+            if (!published.present || published.volume != unconfirmed.volume ||
+                published.index != unconfirmed.index || published.bytes != unconfirmed.bytes ||
+                published.written != unconfirmed.written) {
+                conflict = true;
+                return "The published file changed. The checkpoint is still in memory.";
+            }
+            receipt->published = published;
+            receipt->committed.store(true, std::memory_order_release);
+            return {};
+        };
+        if (unconfirmed.present) {
+            return confirm();
+        }
+        SlotStamp current;
+        if (!ReadSlotStamp(path, current)) {
+            return "could not verify the previous checkpoint";
+        }
+        if (current != previous) {
+            conflict = true;
+            return "The checkpoint file changed. The new capture is still in memory.";
+        }
+        static std::atomic<u64> serial{};
+        const auto temp_dir = path + "." +
+#ifdef _WIN32
+            std::to_string(GetCurrentProcessId()) + "." +
+#endif
+            std::to_string(NowMs()) + "." + std::to_string(serial.fetch_add(1)) + ".tmp";
+        // Reserve a fresh sibling directory. Never truncate a pre-existing temporary file.
+        const auto temp_path = (std::filesystem::path(temp_dir) / "checkpoint").string();
+        std::error_code create_error;
+        if (!std::filesystem::create_directory(temp_dir, create_error)) {
+            return "could not create a temporary checkpoint directory";
+        }
+        bool preserve_temp = false;
+        SCOPE_EXIT {
+            if (!preserve_temp) {
+                std::error_code ignored;
+                std::filesystem::remove(temp_path, ignored);
+                std::filesystem::remove(temp_dir, ignored);
+            }
+        };
         const Snapshot& ws = *snap_ptr;
+        const auto& blobs = ws.blobs;
         std::ofstream f(temp_path, std::ios::binary | std::ios::trunc);
         if (!f) {
             return std::string("could not open the state file for writing");
         }
-    const char magic[8] = {'E', 'D', 'E', 'N', 'S', 'S', '0', '4'};
-    f.write(magic, sizeof(magic));
-    WritePod(f, ws.exe_id);
-    WritePod(f, ws.program_id);
-    WritePod(f, ws.dm_base);
-    WritePod(f, static_cast<u64>(ws.mem_size));
-    WritePod(f, ws.app_addr);
-    WritePod(f, ws.image_base);
-    WriteVec(f, ws.slab_starts);
+        const char magic[8] = {'E', 'D', 'E', 'N', 'S', 'S', '0', '4'};
+        f.write(magic, sizeof(magic));
+        WritePod(f, ws.exe_id);
+        WritePod(f, ws.program_id);
+        WritePod(f, ws.dm_base);
+        WritePod(f, static_cast<u64>(ws.mem_size));
+        WritePod(f, ws.app_addr);
+        WritePod(f, ws.image_base);
+        WriteVec(f, ws.slab_starts);
 
-    // Guest RAM.
-    std::vector<u8> present(ws.chunks.size());
-    for (std::size_t i = 0; i < ws.chunks.size(); ++i) {
-        present[i] = ws.chunks[i] ? 1 : 0;
-    }
-    WriteVec(f, present);
-    {
-        // Compressed in batches on a few threads, written in order.
-        std::vector<std::size_t> used;
+        // Guest RAM.
+        std::vector<u8> present(ws.chunks.size());
         for (std::size_t i = 0; i < ws.chunks.size(); ++i) {
-            if (ws.chunks[i]) {
-                used.push_back(i);
-            }
+            present[i] = ws.chunks[i] ? 1 : 0;
         }
-        constexpr std::size_t Batch = 256;
-        std::vector<std::vector<u8>> packed(Batch);
-        for (std::size_t base = 0; base < used.size(); base += Batch) {
-            const std::size_t n = (std::min)(Batch, used.size() - base);
-            ParallelFor(n, [&](std::size_t k) {
-                packed[k] = Common::Compression::CompressDataZSTD(ws.chunks[used[base + k]].get(),
-                                                                  ChunkSize, 1);
-            });
-            for (std::size_t k = 0; k < n; ++k) {
-                const bool raw = packed[k].empty() || packed[k].size() >= ChunkSize;
-                const u32 size = raw ? static_cast<u32>(ChunkSize)
-                                     : static_cast<u32>(packed[k].size());
-                WritePod(f, size);
-                if (raw) {
-                    f.write(reinterpret_cast<const char*>(ws.chunks[used[base + k]].get()),
-                            static_cast<std::streamsize>(ChunkSize));
-                } else {
-                    f.write(reinterpret_cast<const char*>(packed[k].data()),
-                            static_cast<std::streamsize>(size));
+        WriteVec(f, present);
+        {
+            // Compressed in batches on a few threads, written in order.
+            std::vector<std::size_t> used;
+            for (std::size_t i = 0; i < ws.chunks.size(); ++i) {
+                if (ws.chunks[i]) {
+                    used.push_back(i);
+                }
+            }
+            constexpr std::size_t Batch = 256;
+            std::vector<std::vector<u8>> packed(Batch);
+            for (std::size_t base = 0; base < used.size(); base += Batch) {
+                const std::size_t n = (std::min)(Batch, used.size() - base);
+                ParallelFor(n, [&](std::size_t k) {
+                    packed[k] = Common::Compression::CompressDataZSTD(ws.chunks[used[base + k]].get(),
+                                                                      ChunkSize, 1);
+                });
+                for (std::size_t k = 0; k < n; ++k) {
+                    const bool raw = packed[k].empty() || packed[k].size() >= ChunkSize;
+                    const u32 size = raw ? static_cast<u32>(ChunkSize)
+                                         : static_cast<u32>(packed[k].size());
+                    WritePod(f, size);
+                    if (raw) {
+                        f.write(reinterpret_cast<const char*>(ws.chunks[used[base + k]].get()),
+                                static_cast<std::streamsize>(ChunkSize));
+                    } else {
+                        f.write(reinterpret_cast<const char*>(packed[k].data()),
+                                static_cast<std::streamsize>(size));
+                    }
                 }
             }
         }
-    }
 
-    // Host-side blobs.
-    WriteVec(f, ws.region_list_index);
-    for (const auto& region : ws.regions) {
-        WriteVec(f, region.data);
-    }
-    WriteVec(f, ws.ranges);
-    WriteVec(f, ws.fixups);
-    WriteVec(f, ws.layout);
+        // Host-side blobs.
+        WriteVec(f, ws.region_list_index);
+        for (const auto& region : ws.regions) {
+            WriteVec(f, region.data);
+        }
+        WriteVec(f, ws.ranges);
+        WriteVec(f, ws.fixups);
+        WriteVec(f, ws.layout);
 
-    std::vector<u64> raw;
-    for (KThread* t : ws.thread_list) {
-        raw.push_back(static_cast<u64>(reinterpret_cast<uintptr_t>(t)));
-    }
-    WriteVec(f, raw);
-    raw.clear();
-    for (KAutoObject* o : ws.registered) {
-        raw.push_back(static_cast<u64>(reinterpret_cast<uintptr_t>(o)));
-    }
-    WriteVec(f, raw);
-    raw.clear();
-    for (KAutoObject* o : ws.registered_in_use) {
-        raw.push_back(static_cast<u64>(reinterpret_cast<uintptr_t>(o)));
-    }
-    WriteVec(f, raw);
-    WriteVec(f, ws.maxwell_regs);
-    WriteVec(f, ws.maxwell_shadow);
-    {
-        WritePod(f, static_cast<u32>(blobs.size()));
-        for (const auto& blob : blobs) {
-            const std::vector<char> name(blob.name.begin(), blob.name.end());
-            WriteVec(f, name);
-            WritePod(f, blob.index);
-            WriteVec(f, blob.data);
+        std::vector<u64> raw;
+        for (KThread* t : ws.thread_list) {
+            raw.push_back(static_cast<u64>(reinterpret_cast<uintptr_t>(t)));
         }
-    }
-    f.flush();
-    if (!f) {
-        return std::string("writing the state file failed");
-    }
-    f.close();
-    // A freshly written file is often held open for a moment by a virus scanner or the search
-    // indexer, which makes replacing the old file fail; keep trying for a while.
-    std::error_code ec;
-    for (int attempt = 0; attempt < 40; ++attempt) {
-        ec.clear();
-        if (ReplaceEvenIfOpen(temp_path, path)) {
-            break;
+        WriteVec(f, raw);
+        raw.clear();
+        for (KAutoObject* o : ws.registered) {
+            raw.push_back(static_cast<u64>(reinterpret_cast<uintptr_t>(o)));
         }
-        std::filesystem::rename(temp_path, path, ec);
-        if (!ec) {
-            break;
+        WriteVec(f, raw);
+        raw.clear();
+        for (KAutoObject* o : ws.registered_in_use) {
+            raw.push_back(static_cast<u64>(reinterpret_cast<uintptr_t>(o)));
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(250));
-    }
-    if (ec) {
-        return "could not replace the state file: " + ec.message();
-    }
-    return std::string();
-    };
-    {
-        std::scoped_lock lk{g_file_writer_mutex};
-        g_file_writer = std::thread([write_file] {
-            const s64 write_start = NowMs();
-            std::string error = write_file();
-            LOG_INFO(Core, "SaveState: state file written in {} ms", NowMs() - write_start);
-            if (!error.empty()) {
-                g_file_writer_error = std::move(error);
+        WriteVec(f, raw);
+        WriteVec(f, ws.maxwell_regs);
+        WriteVec(f, ws.maxwell_shadow);
+        {
+            WritePod(f, static_cast<u32>(blobs.size()));
+            for (const auto& blob : blobs) {
+                const std::vector<char> name(blob.name.begin(), blob.name.end());
+                WriteVec(f, name);
+                WritePod(f, blob.index);
+                WriteVec(f, blob.data);
             }
-        });
+        }
+        f.flush();
+        if (!f) {
+            return std::string("writing the state file failed");
+        }
+        f.close();
+        SlotStamp staged;
+        if (!f || !ReadSlotStamp(temp_path, staged) || !staged.present) {
+            return "could not verify the temporary state file";
+        }
+#ifdef _WIN32
+        // Serialize validation, replacement, and confirmation for writers starting
+        // from the same file. Unrelated slots can still publish concurrently.
+        // Creation of a missing slot is already exclusive via MoveFileExW below.
+        HANDLE publication = nullptr;
+        if (previous.present) {
+            const auto name = L"Local\\Eden.SaveState." + std::to_wstring(previous.volume) +
+                              L"." + std::to_wstring(previous.index);
+            publication = CreateMutexW(nullptr, FALSE, name.c_str());
+            if (!publication) {
+                return "could not coordinate saving this checkpoint";
+            }
+            const DWORD acquired = WaitForSingleObject(publication, 0);
+            if (acquired != WAIT_OBJECT_0 && acquired != WAIT_ABANDONED) {
+                CloseHandle(publication);
+                return acquired == WAIT_TIMEOUT ? "another instance is saving this checkpoint"
+                                                : "could not reserve this checkpoint";
+            }
+        }
+        SCOPE_EXIT {
+            if (publication) {
+                ReleaseMutex(publication);
+                CloseHandle(publication);
+            }
+        };
+#endif
+        // A freshly written file is often held open for a moment by a virus scanner or the search
+        // indexer, which makes replacing the old file fail; keep trying for a while.
+        std::error_code ec;
+        for (int attempt = 0; attempt < 40; ++attempt) {
+            ec.clear();
+            if (!SlotUnchanged(temp_path, staged)) {
+                preserve_temp = true;
+                return "could not confirm the temporary checkpoint";
+            }
+            if (!ReadSlotStamp(path, current)) {
+                return "could not verify the destination before saving";
+            }
+            if (current != previous) {
+                conflict = true;
+                preserve_temp = true;
+                return "The checkpoint changed during saving. Both versions were kept.";
+            }
+            if (previous.present && ReplaceEvenIfOpen(temp_path, path)) {
+                break;
+            }
+#ifdef _WIN32
+            if (!previous.present) {
+                if (!MoveFileExW(std::filesystem::path(temp_path).c_str(),
+                                 std::filesystem::path(path).c_str(), MOVEFILE_WRITE_THROUGH)) {
+                    ec = std::error_code(static_cast<int>(GetLastError()), std::system_category());
+                }
+            } else
+#endif
+            {
+                std::filesystem::rename(temp_path, path, ec);
+            }
+            if (!ec) {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        }
+        if (ec) {
+            return "could not replace the state file: " + ec.message();
+        }
+        unconfirmed = staged;
+        return confirm();
+    };
+    if (!StartFileWriter(message)) {
+        return false;
     }
     std::size_t unknown = 0;
     for (const Fixup& fx : snap.fixups) {
@@ -2452,35 +2749,42 @@ bool SaveStateAccess::SaveToFile(Core::System& system, const std::string& path,
 
 bool SaveStateAccess::LoadFromFile(Core::System& system, const std::string& path,
                                    std::string& message) {
+    std::scoped_lock transaction{g_file_transaction};
     const s64 file_start_ms = NowMs();
+    // Both paths hold g_mutex. An unsuccessful first attempt must leave the
+    // rebuild pending for the same cached file, without leaking global flags.
+    const auto restore = [&](bool cached, s64 read_ms) {
+        auto& snapshot = *g_snapshot;
+        Core::SaveStateHooks::g_rebuild_graphics.store(snapshot.needs_graphics_rebuild);
+        g_force_cross = true;
+        SCOPE_EXIT {
+            g_force_cross = false;
+            Core::SaveStateHooks::g_rebuild_graphics.store(false);
+        };
+        if (!LoadImpl(system, message)) {
+            return false;
+        }
+        g_force_cross = false;
+        message += cached ? ", from memory; " : fmt::format(", file read {} ms; ", read_ms);
+        message += Core::SaveStateHooks::LoadAll(snapshot.blobs);
+        snapshot.needs_graphics_rebuild = false;
+        return true;
+    };
     {
         // The state held in memory is the one in the file (it was saved in this run, or read
         // from the file and the file has not changed since): load it straight from memory, the
         // same way, without waiting for the file writer or reading the file again.
         std::scoped_lock lock{g_mutex};
-        if (g_snapshot && g_snapshot->cross_ready) {
-            bool current = !g_snapshot->from_file;
-            if (!current) {
-                u64 size{};
-                s64 time{};
-                current = StatFile(path, size, time) && size == g_snapshot->file_size &&
-                          time == g_snapshot->file_time;
-            }
-            if (current) {
-                Core::SaveStateHooks::g_rebuild_graphics.store(false);
-                g_force_cross = true;
-                const bool ok = LoadImpl(system, message);
-                g_force_cross = false;
-                if (!ok) {
-                    return false;
-                }
-                message += ", from memory; " + Core::SaveStateHooks::LoadAll(g_snapshot->blobs);
-                Core::SaveStateHooks::g_rebuild_graphics.store(false);
-                return true;
-            }
+        if (g_snapshot && g_snapshot->cross_ready && g_snapshot->file_path == path &&
+            g_snapshot->receipt && g_snapshot->receipt->matches(path)) {
+            return restore(true, 0);
         }
     }
-    JoinFileWriter();
+    if (const auto failure = JoinFileWriter(); !failure.empty()) {
+        message = "Load cancelled to keep the unsaved checkpoint in memory. " + failure;
+        return false;
+    }
+    g_retry_writer = {};
     std::scoped_lock lock{g_mutex};
     if (!system.IsPoweredOn() || !system.IsPaused()) {
         message = "emulation is not paused";
@@ -2490,6 +2794,11 @@ bool SaveStateAccess::LoadFromFile(Core::System& system, const std::string& path
     KProcess* const app = kernel.ApplicationProcess();
     if (app == nullptr) {
         message = "no game running";
+        return false;
+    }
+    SlotStamp opened;
+    if (!ReadSlotStamp(path, opened) || !opened.present) {
+        message = "state unavailable";
         return false;
     }
     std::ifstream f(path, std::ios::binary);
@@ -2505,6 +2814,7 @@ bool SaveStateAccess::LoadFromFile(Core::System& system, const std::string& path
     }
     auto snap = std::make_unique<Snapshot>();
     snap->from_file = true;
+    snap->needs_graphics_rebuild = true;
     snap->quiescent = true;
     u64 mem_size{};
     if (!ReadPod(f, snap->exe_id) || !ReadPod(f, snap->program_id) || !ReadPod(f, snap->dm_base) ||
@@ -2523,6 +2833,12 @@ bool SaveStateAccess::LoadFromFile(Core::System& system, const std::string& path
     }
     if (snap->program_id != app->GetProgramId()) {
         message = "the state file belongs to a different game";
+        return false;
+    }
+    // Reject incompatible process slots before decoding RAM or evicting a valid checkpoint.
+    // LoadImpl also verifies the slot on every cached restore.
+    if (reinterpret_cast<u64>(app) != snap->app_addr) {
+        message = "the save state file belongs to a different process layout";
         return false;
     }
     if (snap->dm_base != static_cast<u64>(pc.dm_begin) ||
@@ -2671,19 +2987,19 @@ bool SaveStateAccess::LoadFromFile(Core::System& system, const std::string& path
     }
 
     f.close();
-    snap->cross_ready = StatFile(path, snap->file_size, snap->file_time);
+    snap->file_path = path;
+    if (!SlotUnchanged(path, opened)) {
+        message = "state changed during loading";
+        return false;
+    }
+    snap->receipt = std::make_shared<SlotReceipt>();
+    snap->receipt->published = opened;
+    snap->receipt->committed.store(true, std::memory_order_release);
+    snap->cross_ready = true;
     snap->blobs = std::move(blobs);
     const s64 read_ms = NowMs() - file_start_ms;
     g_snapshot = std::move(snap);
-    // A state read from a file may come from another run: rebuild all graphics memory handles.
-    Core::SaveStateHooks::g_rebuild_graphics.store(true);
-    if (!LoadImpl(system, message)) {
-        return false;
-    }
-    message += fmt::format(", file read {} ms", read_ms);
-    message += "; " + Core::SaveStateHooks::LoadAll(g_snapshot->blobs);
-    Core::SaveStateHooks::g_rebuild_graphics.store(false);
-    return true;
+    return restore(false, read_ms);
 }
 
 void SaveStateAccess::SetThreadRebuild(bool enabled) {
@@ -2724,8 +3040,21 @@ int SaveStateAccess::SnapshotKind() {
     return g_snapshot->from_file ? 2 : 1;
 }
 
+SaveStateAccess::FileWriteStatus SaveStateAccess::GetFileWriteStatus() {
+    return g_write_status.load();
+}
+
+std::string SaveStateAccess::FinishFileWrite() {
+    std::scoped_lock transaction{g_file_transaction};
+    return JoinFileWriter();
+}
+
 void SaveStateAccess::Discard() {
+    std::scoped_lock transaction{g_file_transaction};
     JoinFileWriter();
+    g_retry_writer = {};
+    g_file_writer_error.clear();
+    g_write_status.store(WriteStatus::Idle);
     std::scoped_lock lock{g_mutex};
     g_snapshot.reset();
 }

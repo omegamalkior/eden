@@ -1585,23 +1585,53 @@ void MainWindow::InitializeHotkeys() {
                 Qt::QueuedConnection);
     };
 
-    // Experimental save states (single in-session slot): F5 saves, F7 loads.
+    // Experimental save states: one F5/F7 file slot per title and executable build.
     {
+        // Keep the UI thread responsive during compression. A queued capture can
+        // still fail on flush, replacement, or verification of the destination.
+        auto* save_result_timer = new QTimer(this);
+        connect(save_result_timer, &QTimer::timeout, this, [this, save_result_timer] {
+            using Status = Kernel::SaveStateAccess::FileWriteStatus;
+            const auto status = Kernel::SaveStateAccess::GetFileWriteStatus();
+            if (status == Status::Writing) {
+                return;
+            }
+            save_result_timer->stop();
+            if (status == Status::Conflict) {
+                statusBar()->showMessage(tr("Save failed. The file changed. F7 restores your checkpoint from memory."));
+            } else if (status == Status::Failed) {
+                statusBar()->showMessage(tr("Save failed. The checkpoint is in memory. Press F5 to retry."));
+            } else if (status == Status::Saved) {
+                const bool retried = save_result_timer->property("retrying").toBool();
+                statusBar()->showMessage(retried ? tr("Previous checkpoint saved. Press F5 to save the current position.")
+                                                 : tr("Checkpoint saved to disk."), 10000);
+            }
+        });
+
         // action: 0 = save, 1 = load, 2 = save to file, 3 = load from file
-        const auto do_state_action = [this](int action) -> QString {
+        const auto do_state_action = [this, save_result_timer](int action) -> QString {
             const bool load = action == 1 || action == 3;
-            const QString state_dir =
-                QCoreApplication::applicationDirPath() + QStringLiteral("/savestates");
-            QDir().mkpath(state_dir);
-            const std::string state_path =
-                QString(state_dir + QStringLiteral("/slot0.state")).toStdString();
-            if (!emulation_running || !emu_thread) {
+            if (!emulation_running || !emu_thread || QtCommon::system->IsShuttingDown()) {
                 return QStringLiteral("no game running");
+            }
+            std::string state_path;
+            if (action == 2 || action == 3) {
+                auto* const app = QtCommon::system->Kernel().ApplicationProcess();
+                state_path = Kernel::SaveStateAccess::SlotPath(
+                    QCoreApplication::applicationDirPath().toStdString(),
+                    app ? app->GetProgramId() : 0, !load);
+                if (state_path.empty()) {
+                    const auto msg = load ? QStringLiteral("Load FAILED (no usable slot for this game and build)")
+                                          : QStringLiteral("Save FAILED (cannot prepare game slot)");
+                    statusBar()->showMessage(msg, 10000);
+                    return msg;
+                }
             }
             const bool was_running = emu_thread->IsRunning();
             const qint64 action_start_ms = QDateTime::currentMSecsSinceEpoch();
             std::string state_message;
             bool ok = false;
+            bool retrying = false;
             // A state can only be captured or loaded while no game thread is in the middle of a
             // system call, so let the game run for a moment and try again when it is "busy".
             for (int attempt = 0; attempt < 300; ++attempt) {
@@ -1609,7 +1639,8 @@ void MainWindow::InitializeHotkeys() {
                     emu_thread->SetRunning(false);
                 }
                 state_message.clear();
-                const bool last_attempt = attempt == 299;
+                // A paused action must never advance the game to clear a busy thread.
+                const bool last_attempt = !was_running || attempt == 299;
                 // Cheap check first; the run time between attempts varies so that it does not
                 // stay in step with the game's frame loop.
                 if (!last_attempt &&
@@ -1621,17 +1652,17 @@ void MainWindow::InitializeHotkeys() {
                 state_message.clear();
                 if (action == 0) {
                     ok = Kernel::SaveStateAccess::Save(*QtCommon::system, state_message,
-                                                       !last_attempt);
+                                                       true);
                 } else if (action == 1) {
                     ok = Kernel::SaveStateAccess::Load(*QtCommon::system, state_message);
                 } else if (action == 2) {
                     ok = Kernel::SaveStateAccess::SaveToFile(*QtCommon::system, state_path,
-                                                             state_message);
+                                                             state_message, &retrying);
                 } else {
                     ok = Kernel::SaveStateAccess::LoadFromFile(*QtCommon::system, state_path,
                                                                state_message);
                 }
-                if (ok || state_message.rfind("busy:", 0) != 0) {
+                if (ok || last_attempt || state_message.rfind("busy:", 0) != 0) {
                     if (attempt > 0) {
                         state_message += " (after " + std::to_string(attempt) + " retries)";
                     }
@@ -1661,17 +1692,35 @@ void MainWindow::InitializeHotkeys() {
                                           ok ? QStringLiteral("OK") : QStringLiteral("FAILED"),
                                           QString::fromStdString(state_message),
                                           action >= 2 ? QStringLiteral(" (file)") : QString());
+            if (action == 2) {
+                save_result_timer->stop();
+                if (ok || retrying) {
+                    const auto pending = retrying ? tr("Retrying the previous checkpoint...")
+                                                  : tr("Writing checkpoint to disk...");
+                    statusBar()->showMessage(pending);
+                    save_result_timer->setProperty("retrying", retrying);
+                    save_result_timer->start(150);
+                    return pending;
+                }
+            }
+            if (ok && load) {
+                using Status = Kernel::SaveStateAccess::FileWriteStatus;
+                const auto status = Kernel::SaveStateAccess::GetFileWriteStatus();
+                if (status == Status::Failed || status == Status::Conflict) {
+                    const auto recovered = status == Status::Conflict
+                        ? tr("Loaded from memory. The save file changed. Save in game before closing.")
+                        : tr("Loaded the checkpoint from memory. Press F5 to retry saving it.");
+                    statusBar()->showMessage(recovered);
+                    return recovered;
+                }
+            }
             statusBar()->showMessage(text, 10000);
             return text;
         };
         // F5 also writes the state to a file so it survives closing the emulator.
         const auto hotkey_save = [do_state_action]() -> QString {
-            QString result = do_state_action(2);
-            if (result.contains(QStringLiteral("FAILED")) &&
-                result.contains(QStringLiteral("busy:"))) {
-                result = do_state_action(0);
-            }
-            return result;
+            // Never report a RAM-only fallback as a durable F5 save.
+            return do_state_action(2);
         };
         // F7 uses the state held in memory when there is one from this session, otherwise the
         // state file (also once a file was loaded in this run, as the file path rebuilds the
@@ -2437,9 +2486,29 @@ void MainWindow::AllowOSSleep() {
 #endif
 }
 
+static bool CanLeaveSavedSession(MainWindow& window) {
+    const auto failure = Kernel::SaveStateAccess::FinishFileWrite();
+    if (failure.empty()) {
+        return true;
+    }
+    if (Kernel::SaveStateAccess::GetFileWriteStatus() ==
+        Kernel::SaveStateAccess::FileWriteStatus::Conflict) {
+        window.statusBar()->showMessage(QObject::tr(
+            "The file changed. The game is still open. F7 restores your checkpoint from memory."));
+        return false;
+    }
+    window.statusBar()->showMessage(
+        QObject::tr("Save failed (%1). The game is still open. Press F5 to retry.")
+            .arg(QString::fromStdString(failure)));
+    return false;
+}
+
 bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletParameters params) {
     // Shutdown previous session if the emu thread is still active...
     if (emu_thread != nullptr) {
+        if (!CanLeaveSavedSession(*this)) {
+            return false;
+        }
         ShutdownGame();
     }
 
@@ -2590,6 +2659,9 @@ void MainWindow::ConfigureFilesystemProvider(const std::string& filepath) {
 
 void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletParameters params,
                           StartGameType type) {
+    if (emu_thread && !CanLeaveSavedSession(*this)) {
+        return;
+    }
     LOG_INFO(Frontend, "Eden starting...");
 
     if (params.program_id == 0 ||
@@ -3700,7 +3772,7 @@ void MainWindow::OnRestartGame() {
         return;
     }
 
-    if (ConfirmShutdownGame()) {
+    if (ConfirmShutdownGame() && CanLeaveSavedSession(*this)) {
         // Make a copy since ShutdownGame edits game_path
         const auto current_game = QString(current_game_path);
         ShutdownGame();
@@ -3727,7 +3799,7 @@ void MainWindow::OnPauseContinueGame() {
 }
 
 void MainWindow::OnStopGame() {
-    if (ConfirmShutdownGame()) {
+    if (ConfirmShutdownGame() && CanLeaveSavedSession(*this)) {
         play_time_manager->Stop();
         // Update game list to show new play time
         game_list->PopulateAsync(UISettings::values.game_dirs);
@@ -3773,6 +3845,9 @@ void MainWindow::OnLoadComplete() {
 }
 
 void MainWindow::OnExecuteProgram(std::size_t program_index) {
+    if (emu_thread && !CanLeaveSavedSession(*this)) {
+        return;
+    }
     ShutdownGame();
 
     auto params = ApplicationAppletParameters();
@@ -3782,6 +3857,9 @@ void MainWindow::OnExecuteProgram(std::size_t program_index) {
 }
 
 void MainWindow::OnExit() {
+    if (emu_thread && !CanLeaveSavedSession(*this)) {
+        return;
+    }
     ShutdownGame();
 }
 
@@ -5201,6 +5279,21 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     if (!ConfirmClose()) {
         event->ignore();
         return;
+    }
+    if (emu_thread && !CanLeaveSavedSession(*this)) {
+        // A persistent write failure must still allow the user to leave explicitly.
+        const bool changed = Kernel::SaveStateAccess::GetFileWriteStatus() ==
+                             Kernel::SaveStateAccess::FileWriteStatus::Conflict;
+        const auto prompt = changed
+            ? tr("The save file changed. Close without the checkpoint in memory? "
+                 "Choose No to keep playing and restore it with F7.")
+            : tr("Eden could not save this checkpoint. Close without it? "
+                 "Choose No to keep playing and retry with F5.");
+        if (!isVisible() || !question(this, tr("Unsaved checkpoint"), prompt,
+                                      QMessageBox::Yes | QMessageBox::No, QMessageBox::No)) {
+            event->ignore();
+            return;
+        }
     }
 
     UpdateUISettings();

@@ -28,8 +28,15 @@ struct SaveStateAccess {
     /// system call that cannot be captured; the caller should run the game briefly and retry.
     static bool Save(Core::System& system, std::string& message, bool require_quiescent = true);
     static bool Load(Core::System& system, std::string& message);
-    /// Writes a state to a file / loads one made by an earlier run of the same build.
-    static bool SaveToFile(Core::System& system, const std::string& path, std::string& message);
+    /// Returns the file slot for this title and exact build. Loading never creates directories.
+    static std::string SlotPath(const std::string& root, u64 title, bool save);
+    /// True means a new capture was queued. A retry writes the previous capture instead.
+    static bool SaveToFile(Core::System& system, const std::string& path, std::string& message,
+                           bool* retrying = nullptr);
+    enum class FileWriteStatus { Idle, Writing, Saved, Failed, Conflict };
+    static FileWriteStatus GetFileWriteStatus();
+    /// Wait for publication and return the failure, if any, without discarding the capture.
+    static std::string FinishFileWrite();
     static bool LoadFromFile(Core::System& system, const std::string& path, std::string& message);
     static void Discard();
     /// 0 = nothing captured, 1 = captured in this session, 2 = came from a state file.
