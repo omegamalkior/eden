@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: Copyright 2023 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <utility>
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "core/core.h"
@@ -502,6 +503,11 @@ void KPageTableBase::Finalize() {
         m_resource_limit->Release(Svc::LimitableResource::PhysicalMemoryMax,
                                   m_mapped_ipc_server_memory);
     }
+
+    // Process objects return to the kernel slab without running C++ destructors.
+    // Release the host entries only after the final memory block walk.
+    Common::PageTable retired;
+    std::swap(retired, m_impl);
 }
 
 KProcessAddress KPageTableBase::GetRegionAddress(Svc::MemoryState state) const {

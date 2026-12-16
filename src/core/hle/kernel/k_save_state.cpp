@@ -1344,6 +1344,16 @@ bool SaveStateAccess::LoadImpl(Core::System& system, std::string& message) {
         retired_game_fibers.push_back(std::move(thread->m_host_context));
     }
 
+    // The process is part of the guest RAM image, but the page table belongs to
+    // this host session. Keep the same allocation that the active CPU cores use.
+    auto& page_table = app->GetPageTable().GetImpl();
+    auto live_table = std::move(page_table);
+    const auto restore_table = [&]() noexcept {
+        // The copied bytes do not own a buffer. Never free a saved host address.
+        std::construct_at(std::addressof(page_table), std::move(live_table));
+    };
+    auto table_guard = SCOPE_GUARD { restore_table(); };
+
     // Guest RAM.
     auto& device_memory = system.DeviceMemory();
     u8* const mem = device_memory.buffer.BackingBasePointer();
@@ -1441,6 +1451,11 @@ bool SaveStateAccess::LoadImpl(Core::System& system, std::string& message) {
             std::memcpy(target, &value, sizeof(u64));
         }
     }
+
+    // Restore before any remap, including when the guest layout did not change.
+    restore_table();
+    table_guard.Cancel();
+
     {
         auto& gsc = kernel.GlobalSchedulerContext();
         if (cross) {
