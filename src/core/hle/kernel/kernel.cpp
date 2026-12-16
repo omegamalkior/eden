@@ -136,6 +136,7 @@ struct KernelCore::Impl {
 
         CloseServices();
 
+        auto* const closing_application = application_process;
         if (application_process) {
             application_process->Close();
             application_process = nullptr;
@@ -187,6 +188,14 @@ struct KernelCore::Impl {
         // Track kernel objects that were not freed on shutdown
         {
             std::scoped_lock lk{registered_objects_lock};
+            // At shutdown the CPU and renderer have stopped. A retained application
+            // can outlive its last session without ever reaching process finalization.
+            // Only a still-registered object can own an outstanding table here.
+            if (closing_application && registered_objects.contains(closing_application) &&
+                closing_application->GetReferenceCount() != 0) {
+                Common::PageTable retired;
+                std::swap(retired, closing_application->GetPageTable().GetImpl());
+            }
             if (registered_objects.size()) {
                 LOG_DEBUG(Kernel, "{} kernel objects were dangling on shutdown!",
                           registered_objects.size());
