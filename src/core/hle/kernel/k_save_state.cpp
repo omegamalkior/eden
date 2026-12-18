@@ -27,10 +27,12 @@
 
 #include <fmt/format.h>
 
+#include "common/assert.h"
 #include "common/common_types.h"
 #include "common/fiber.h"
 #include "common/host_memory.h"
 #include "common/logging.h"
+#include "common/lz4_compression.h"
 #include "common/page_table.h"
 #include "common/scope_exit.h"
 #include "common/zstd_compression.h"
@@ -93,7 +95,7 @@ constexpr unsigned PausedWorkers = 12;
 /// Runs fn(i) for i in [0, count) on a few threads (memory copies and compression scale well).
 /// max_workers: 6 for work that runs beside the game (file compression); more while it is paused.
 template <typename F>
-void ParallelFor(std::size_t count, F&& fn, unsigned max_workers = 6) {
+void ParallelForWithWorker(std::size_t count, F&& fn, unsigned max_workers) {
     const unsigned hw = std::thread::hardware_concurrency();
     const unsigned workers =
         max_workers <= 6 ? std::clamp<unsigned>(hw / 2, 1, 6)
@@ -101,14 +103,14 @@ void ParallelFor(std::size_t count, F&& fn, unsigned max_workers = 6) {
                                                 (std::min)(max_workers, PausedWorkers));
     if (workers <= 1 || count < 64) {
         for (std::size_t i = 0; i < count; ++i) {
-            fn(i);
+            fn(i, 0);
         }
         return;
     }
     std::atomic<std::size_t> next{0};
     std::atomic<bool> stopped{false};
     std::exception_ptr failure;
-    const auto body = [&] {
+    const auto body = [&](unsigned worker) {
         try {
             while (!stopped.load(std::memory_order_relaxed)) {
                 const std::size_t begin = next.fetch_add(32, std::memory_order_relaxed);
@@ -117,7 +119,7 @@ void ParallelFor(std::size_t count, F&& fn, unsigned max_workers = 6) {
                 }
                 const std::size_t end = (std::min)(begin + 32, count);
                 for (std::size_t i = begin; i < end; ++i) {
-                    fn(i);
+                    fn(i, worker);
                 }
             }
         } catch (...) {
@@ -134,12 +136,12 @@ void ParallelFor(std::size_t count, F&& fn, unsigned max_workers = 6) {
     unsigned started = 0;
     for (; started + 1 < workers; ++started) {
         try {
-            threads[started] = std::thread(body);
+            threads[started] = std::thread(body, started + 1);
         } catch (const std::exception&) {
             break;
         }
     }
-    body();
+    body(0);
     for (unsigned i = 0; i < started; ++i) {
         threads[i].join();
     }
@@ -147,6 +149,68 @@ void ParallelFor(std::size_t count, F&& fn, unsigned max_workers = 6) {
         std::rethrow_exception(failure);
     }
 }
+
+template <typename F>
+void ParallelFor(std::size_t count, F&& fn, unsigned max_workers = 6) {
+    ParallelForWithWorker(
+        count, [&](std::size_t i, unsigned) { fn(i); }, max_workers);
+}
+
+// A checkpoint can contain several GiB of mostly empty RAM. Keep dense blocks
+// directly accessible and use an exact-sized, in-memory copy for sparse ones.
+// Only disk reads populate this cache. Capture can still reuse every full-sized
+// allocation, and never treats a packed allocation as a writable RAM block.
+class FileChunkCache {
+public:
+    void Prepare(std::size_t count) {
+        packed.resize(count);
+        scratch = std::make_unique_for_overwrite<u8[]>(PausedWorkers * ChunkSize);
+    }
+
+    bool TryPack(std::size_t index, unsigned worker, const u8* bytes, u32 disk_size) {
+        // The on-disk size is a cheap filter. Skip the extra work on noisy pages.
+        if (disk_size > ChunkSize / 4) {
+            return false;
+        }
+        const auto compressed = Common::Compression::CompressDataLZ4(bytes, ChunkSize);
+        if (compressed.empty() || compressed.size() > ChunkSize / 3) {
+            return false;
+        }
+        // Check the complete round trip before accepting a block. The LZ4 data
+        // is local and immutable, and never comes directly from a state file.
+        auto* const buffer = Scratch(worker);
+        if (Common::Compression::DecompressDataLZ4(buffer, ChunkSize, compressed.data(),
+                                                   compressed.size()) != static_cast<int>(ChunkSize) ||
+            std::memcmp(buffer, bytes, ChunkSize) != 0) {
+            return false;
+        }
+        // Moving the encoder output would retain its full compression bound.
+        packed[index].assign(compressed.begin(), compressed.end());
+        return true;
+    }
+
+    const u8* Read(std::size_t index, unsigned worker, const u8* raw) const {
+        if (raw || packed.empty() || packed[index].empty()) {
+            return raw;
+        }
+        // This is the exact decode verified above. No allocation or I/O is
+        // allowed here, as the guest memory copy has already started.
+        auto* const buffer = Scratch(worker);
+        const auto& block = packed[index];
+        [[maybe_unused]] const auto decoded = Common::Compression::DecompressDataLZ4(
+            buffer, ChunkSize, block.data(), block.size());
+        ASSERT(decoded == static_cast<int>(ChunkSize));
+        return buffer;
+    }
+
+private:
+    u8* Scratch(unsigned worker) const {
+        return scratch.get() + worker * ChunkSize;
+    }
+
+    std::vector<std::vector<u8>> packed;
+    std::unique_ptr<u8[]> scratch;
+};
 
 s64 NowMs() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -252,6 +316,7 @@ struct Snapshot {
     u64 process_id{};
     std::size_t mem_size{};
     std::vector<std::unique_ptr<u8[]>> chunks;
+    FileChunkCache file_cache;
     std::vector<Region> regions;
     std::vector<ThreadSnap> threads;
     GlobalSchedulerContext::ThreadList thread_list;
@@ -1360,13 +1425,14 @@ bool SaveStateAccess::LoadImpl(Core::System& system, std::string& message) {
     std::atomic<std::size_t> rewritten_counter{0};
     {
         const Snapshot* const sp = std::addressof(snap);
-        ParallelFor(
+        ParallelForWithWorker(
             snap.chunks.size(),
-            [sp, mem, &rewritten_counter](std::size_t i) {
+            [sp, mem, &rewritten_counter](std::size_t i, unsigned worker) {
                 u8* const p = mem + i * ChunkSize;
-                if (sp->chunks[i]) {
-                    if (std::memcmp(p, sp->chunks[i].get(), ChunkSize) != 0) {
-                        std::memcpy(p, sp->chunks[i].get(), ChunkSize);
+                const auto* const source = sp->file_cache.Read(i, worker, sp->chunks[i].get());
+                if (source) {
+                    if (std::memcmp(p, source, ChunkSize) != 0) {
+                        std::memcpy(p, source, ChunkSize);
                         rewritten_counter.fetch_add(1, std::memory_order_relaxed);
                     }
                 } else if (!IsZeroChunk(p, ChunkSize)) {
@@ -3006,9 +3072,10 @@ bool SaveStateAccess::ReadCheckpoint(Core::System& system, const std::string& pa
         std::atomic<bool> bad{false};
         Snapshot* const sp = snap.get();
         try {
-            ParallelFor(
+            sp->file_cache.Prepare(present.size());
+            ParallelForWithWorker(
                 used.size(),
-                [&](std::size_t k) {
+                [&](std::size_t k, unsigned worker) {
                     const u8* const src = view.data + where[k].first;
                     const u32 size = where[k].second;
                     auto block = std::make_unique_for_overwrite<u8[]>(ChunkSize);
@@ -3022,7 +3089,9 @@ bool SaveStateAccess::ReadCheckpoint(Core::System& system, const std::string& pa
                             return;
                         }
                     }
-                    sp->chunks[used[k]] = std::move(block);
+                    if (!sp->file_cache.TryPack(used[k], worker, block.get(), size)) {
+                        sp->chunks[used[k]] = std::move(block);
+                    }
                 },
                 PausedWorkers);
         } catch (const std::bad_alloc&) {

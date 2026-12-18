@@ -16,6 +16,7 @@
 #include "common/scope_exit.h"
 #include "core/core.h"
 #include "core/hle/kernel/k_event.h"
+#include "core/hle/kernel/k_process.h"
 #include "core/hle/service/nvdrv/core/container.h"
 #include "core/hle/service/nvdrv/core/syncpoint_manager.h"
 #include "core/hle/service/nvdrv/devices/ioctl_serialization.h"
@@ -267,6 +268,19 @@ NvResult nvhost_ctrl::IocCtrlEventWait(IocCtrlEventWaitParams& params, bool is_a
     }
 
     params.value.raw = 0;
+
+    // Loading a state signals every registered event to finish old waits.
+    // Dread reuses those slots when it starts a movie. A leftover signal can
+    // release a new video fence before the decoder has read the first frame.
+    if (event.status.load(std::memory_order_acquire) == EventState::Available &&
+        event.kevent && system.GetNVDECActive() &&
+        Core::SaveStateHooks::g_load_epoch.load(std::memory_order_acquire) != 0) {
+        constexpr u64 DreadProgramId = 0x010093801237C000ULL;
+        if (const auto* process = system.ApplicationProcess();
+            process && process->GetProgramId() == DreadProgramId) {
+            event.kevent->Clear();
+        }
+    }
 
     event.status.store(EventState::Waiting, std::memory_order_release);
     event.assigned_syncpt = fence_id;
