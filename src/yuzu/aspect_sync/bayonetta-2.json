@@ -1,0 +1,37 @@
+{
+  "name": "Bayonetta 2 21:9 ultrawide",
+  "title_ids": ["01007960049A0000"],
+  "mods": ["[21.9 Ultrawide v1.2.0]", "[21.9 Centered HUD v1.2.0]"],
+  // narrower than 16:9 stays at 16:9 (the game cannot show less)
+  "ratio": { "base": "16:9", "min": 1.0, "max": 3.0, "snap_to_1": 0.004 },
+  "memory": {
+    // shared data block at main+0x120DD40, tagged "B2UW_ASPECT_v1"
+    "search_from": "code_start",
+    "page_offset": "0xD40",
+    "signature": "42 32 55 57 5F 41 53 50 45 43 54 5F 76 31 00 00"
+  },
+  "values": [
+    { "at": "0x10", "type": "f32", "value": "k" },
+    { "at": "0x14", "type": "f32", "value": "640 * (k - 1)" },
+    { "at": "0x20", "type": "f32", "value": "2 / (1280 * k)" },
+    { "at": "0x50", "type": "f32", "value": "-1 / k" }
+  ],
+  // the same values in the mods' pchtxt, so the next boot starts with the right ratio
+  "files": [
+    {
+      "path": "exefs/1.2.0.pchtxt",
+      "format": "pchtxt",
+      "values": [
+        { "at": "0120DD50", "type": "f32", "value": "k" },
+        { "at": "0120DD54", "type": "f32", "value": "640 * (k - 1)" },
+        { "at": "0120DD60", "type": "f32", "value": "2 / (1280 * k)" },
+        { "at": "0120DD90", "type": "f32", "value": "-1 / k" }
+      ],
+      "comment": {
+        "starts_with": "// shared data: ",
+        "text": "// shared data: name tag, ratio, side margin, menu/HUD screen projection (ratio {k})"
+      }
+    }
+  ],
+  "update_files_before_boot": true
+}

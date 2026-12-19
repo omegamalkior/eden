@@ -162,6 +162,10 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
            tr("Stretches the renderer to fit the specified aspect ratio.\nMost games only support "
               "16:9, so modifications are required to get other ratios.\nAlso controls the "
               "aspect ratio of captured screenshots."));
+    INSERT(Settings, mod_aspect_sync, tr("Sync ultrawide mod aspect"),
+           tr("Custom build: while a game runs with an aspect / ultrawide mod that has an aspect_sync "
+              "descriptor, writes the ratio that matches the window and the Aspect Ratio setting into "
+              "the game."));
     INSERT(Settings, use_disk_shader_cache, tr("Use persistent pipeline cache"),
            tr("Allows saving shaders to storage for faster loading on following game "
               "boots.\nDisabling it is only intended for debugging."));
