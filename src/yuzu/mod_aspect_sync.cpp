@@ -37,6 +37,7 @@
 #include <vector>
 
 #include <QCoreApplication>
+#include <QEvent>
 #include <QScreen>
 #include <QTimer>
 #include <QWidget>
@@ -986,7 +987,7 @@ void Tick(Core::System& system, const GRenderWindow* render_window) {
         state = {};
         return;
     }
-    if (!system.IsPoweredOn()) {
+    if (!system.IsPoweredOn() || system.IsShuttingDown()) {
         state.process = nullptr; // descriptors loaded by BeforeBoot stay for the coming boot
         return;
     }
@@ -1095,12 +1096,38 @@ void Tick(Core::System& system, const GRenderWindow* render_window) {
     }
 }
 
+// The filter runs before resizeEvent updates the framebuffer layout.
+// Queue one refresh for the last geometry delivered in this event cycle.
+class DreadResize final : public QTimer {
+public:
+    DreadResize(GRenderWindow* window, Core::System& system) : QTimer(window) {
+        setSingleShot(true);
+        QObject::connect(this, &QTimer::timeout, this, [window, &system] {
+            if (state.title_id == 0x010093801237C000ULL && system.IsPoweredOn() &&
+                !system.IsShuttingDown() && system.ApplicationProcess() &&
+                system.GetApplicationProcessProgramID() == state.title_id) {
+                Tick(system, window);
+            }
+        });
+        window->installEventFilter(this);
+    }
+protected:
+    bool eventFilter(QObject* object, QEvent* event) override {
+        if (event->type() == QEvent::Resize && state.title_id == 0x010093801237C000ULL &&
+            !isActive()) {
+            start(0);
+        }
+        return QTimer::eventFilter(object, event);
+    }
+};
+
 } // namespace
 
 void Install(QWidget* parent, GRenderWindow* render_window, Core::System& system) {
+    new DreadResize(render_window, system);
     auto* timer = new QTimer(parent);
     timer->setInterval(kTickMs);
-    QObject::connect(timer, &QTimer::timeout, parent,
+    QObject::connect(timer, &QTimer::timeout, render_window,
                      [&system, render_window] { Tick(system, render_window); });
     timer->start();
 }
