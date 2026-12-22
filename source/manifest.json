@@ -1,0 +1,20 @@
+{
+ "new_files": [
+  {
+   "path": "src/core/hle/kernel/k_save_state.cpp",
+   "sha256": "bac8428ac065e280fb338abd3fd93532c860f57703f36e3b38df30ef8fc5f274"
+  },
+  {
+   "path": "src/core/hle/kernel/k_save_state.h",
+   "sha256": "25012392a3cc609b40db032e5da2a06600c3adccad9e85acd09d1fe0bd269ac0"
+  },
+  {
+   "path": "src/core/savestate_hooks.cpp",
+   "sha256": "49ebd8c21f016000a88e816e31153ea5d4d54756553a59c604e906bcc31aabdc"
+  },
+  {
+   "path": "src/core/savestate_hooks.h",
+   "sha256": "f18f84bdecc724699586ed746937cd752e86e4965fe196e6be069127eed09bf7"
+  }
+ ]
+}

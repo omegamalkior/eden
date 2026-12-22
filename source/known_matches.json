@@ -1,0 +1,304 @@
+{
+ "matches": [
+  {
+   "hash": "161a9bef310e4e6d",
+   "reason": "ordinary C++ or library idiom"
+  },
+  {
+   "hash": "1e3e16bf861c4eef",
+   "reason": "ordinary C++ or library idiom"
+  },
+  {
+   "hash": "2965366a9a1da92e",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "2a03146195026be3",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "31cc703d0e59231e",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "32cff24b3cf19a78",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "35cde7e550913e82",
+   "reason": "plain declaration of a common name"
+  },
+  {
+   "hash": "36eed3a9b4151f3a",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "37233de78011e694",
+   "reason": "plain declaration of a common name"
+  },
+  {
+   "hash": "42bd5cbfddbb9e14",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "44e7774c6e904fc9",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "4658ea6a81d99432",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "4b48d02ad36ff630",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "4fa5769866aeffbb",
+   "reason": "plain declaration of a common name"
+  },
+  {
+   "hash": "515dade16149ee9e",
+   "reason": "plain declaration of a common name"
+  },
+  {
+   "hash": "51710046c678c917",
+   "reason": "ordinary C++ or library idiom"
+  },
+  {
+   "hash": "51c957f2a502a475",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "54dd5306d31c9ef9",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "5d52fd968ba8144c",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "615ff4209e4b0d7c",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "67957890eced40c0",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "6c669108628f929b",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "6ef81caa13f44355",
+   "reason": "plain declaration of a common name"
+  },
+  {
+   "hash": "703b9907642813e2",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "743b00992b7e06f8",
+   "reason": "ordinary C++ or library idiom"
+  },
+  {
+   "hash": "76502f9d92dfcb13",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "797bd3ca71b01454",
+   "reason": "ordinary C++ or library idiom"
+  },
+  {
+   "hash": "798f95a746e6a16b",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "7ae0c42ac8ba9ba1",
+   "reason": "ordinary C++ or library idiom"
+  },
+  {
+   "hash": "7c9328186f679818",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "7f52d9a2e68eb48e",
+   "reason": "plain declaration of a common name"
+  },
+  {
+   "hash": "800f4430dd7081bb",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "8195cce0996f7e27",
+   "reason": "ordinary C++ or library idiom"
+  },
+  {
+   "hash": "85b6741dd0cc9faa",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "87824e4ef6ddd065",
+   "reason": "ordinary C++ or library idiom"
+  },
+  {
+   "hash": "893e7c887c718dae",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "8b0c73941460545b",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "8c3d3f4b4f91a9f4",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "8cbfd1c0d9097756",
+   "reason": "plain declaration of a common name"
+  },
+  {
+   "hash": "932e86690c52656c",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "93c9ec8f1ca1fa9b",
+   "reason": "ordinary C++ or library idiom"
+  },
+  {
+   "hash": "94ddfa29b3b726ad",
+   "reason": "plain declaration of a common name"
+  },
+  {
+   "hash": "9da85f9830e60568",
+   "reason": "plain declaration of a common name"
+  },
+  {
+   "hash": "9f64828e25f52784",
+   "reason": "ordinary C++ or library idiom"
+  },
+  {
+   "hash": "a7a38d248076bfe6",
+   "reason": "ordinary C++ or library idiom"
+  },
+  {
+   "hash": "a83c44242b3059c6",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "a87427876210c3b9",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "ab1e923dff7e44f5",
+   "reason": "ordinary C++ or library idiom"
+  },
+  {
+   "hash": "ab93ccd2fd2a5214",
+   "reason": "plain declaration of a common name"
+  },
+  {
+   "hash": "ad0dc43e4106eec0",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "aea0cfb9ea226c79",
+   "reason": "plain declaration of a common name"
+  },
+  {
+   "hash": "aea261da6243c3d7",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "aee25d18a794d726",
+   "reason": "ordinary C++ or library idiom"
+  },
+  {
+   "hash": "b3162b4915244af5",
+   "reason": "plain declaration of a common name"
+  },
+  {
+   "hash": "b55d47c9f6b9f83b",
+   "reason": "plain declaration of a common name"
+  },
+  {
+   "hash": "bb184393810fb26a",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "c25dd4528f3a0ed7",
+   "reason": "ordinary C++ or library idiom"
+  },
+  {
+   "hash": "c59fc97285a5e531",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "c7e4a9f46f29db48",
+   "reason": "ordinary C++ or library idiom"
+  },
+  {
+   "hash": "c95e742d866c6b01",
+   "reason": "plain declaration of a common name"
+  },
+  {
+   "hash": "cc8c8799a1437d42",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "cdc100eaeb10abce",
+   "reason": "ordinary C++ or library idiom"
+  },
+  {
+   "hash": "d092d336a3219d38",
+   "reason": "plain declaration of a common name"
+  },
+  {
+   "hash": "d27eddb41c17c24e",
+   "reason": "ordinary C++ or library idiom"
+  },
+  {
+   "hash": "d543731a784e35dc",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "da35fa92064702d8",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "dcfc742143e31f9e",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "df7002cc5d2615b3",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "e99a1d59325079d1",
+   "reason": "plain declaration of a common name"
+  },
+  {
+   "hash": "f18a89923f0fd413",
+   "reason": "ordinary C++ or library idiom"
+  },
+  {
+   "hash": "f2102c50b3d7866c",
+   "reason": "ordinary C++ or library idiom"
+  },
+  {
+   "hash": "f3d70fcbd453e531",
+   "reason": "ordinary C++ or library idiom"
+  },
+  {
+   "hash": "f78c6214a53eb180",
+   "reason": "single call or name of an Eden function or member the edit has to use"
+  },
+  {
+   "hash": "f971d149f9584336",
+   "reason": "plain declaration of a common name"
+  },
+  {
+   "hash": "fd46df9a48b2e4e2",
+   "reason": "ordinary C++ or library idiom"
+  }
+ ]
+}

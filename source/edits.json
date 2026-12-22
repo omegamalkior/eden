@@ -1,0 +1,3476 @@
+{
+ "base_tag": "v0.2.1",
+ "base_commit": "58c1e20ee58efa3900ba616207d460886214480b",
+ "files": [
+  {
+   "path": "src/audio_core/renderer/command/effect/delay.cpp",
+   "sha256_before": "95bfac51081fc231a99f479b1a383f018f558315bdf9a72dfadaef25f09ed8e6",
+   "sha256_after": "6884ebbe32b6f1eaa5a8ecd2a0abaefddad7d70979911f442da5f7a671ece427",
+   "ops": [
+    {
+     "line": 4,
+     "remove": 0,
+     "insert": [
+      "#include <new>",
+      "",
+      "#include \"core/savestate_hooks.h\""
+     ]
+    },
+    {
+     "line": 224,
+     "remove": 0,
+     "insert": [
+      "        if (Core::SaveStateHooks::FirstUseSinceLoad(state_)) {",
+      "            // The restored memory holds another run's state, including its delay line buffers",
+      "            // (host heap pointers). Start from a fresh state without freeing those.",
+      "            auto* const fresh = new (static_cast<void*>(state_)) DelayInfo::State();",
+      "            InitializeDelayEffect(parameter, *fresh, workbuffer);",
+      "        } else"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/audio_core/renderer/command/effect/i3dl2_reverb.cpp",
+   "sha256_before": "89c07d48180d515ab83f558fc184f584dfbf10632995b3aa188606c63a0c67b3",
+   "sha256_after": "8a3515eaac1b2b2f9f88cb581f485452e2fea510c1cc05b8f994c5462fa5a924",
+   "ops": [
+    {
+     "line": 9,
+     "remove": 0,
+     "insert": [
+      "#include <new>",
+      "",
+      "#include \"core/savestate_hooks.h\""
+     ]
+    },
+    {
+     "line": 427,
+     "remove": 0,
+     "insert": [
+      "        if (Core::SaveStateHooks::FirstUseSinceLoad(state_)) {",
+      "            // The restored memory holds another run's state, including its delay line buffers",
+      "            // (host heap pointers). Start from a fresh state without freeing those.",
+      "            auto* const fresh = new (static_cast<void*>(state_)) I3dl2ReverbInfo::State();",
+      "            InitializeI3dl2ReverbEffect(parameter, *fresh, workbuffer);",
+      "        } else"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/audio_core/renderer/command/effect/reverb.cpp",
+   "sha256_before": "58629ff05d459d34823e41c0c2a9368687b10bf435440c10a8efe104467b4155",
+   "sha256_after": "403f87bec4b40945f9c149d034c14cae0415eaddcdafabef1b9dbc212f660ce2",
+   "ops": [
+    {
+     "line": 10,
+     "remove": 0,
+     "insert": [
+      "#include <new>",
+      "",
+      "#include \"core/savestate_hooks.h\""
+     ]
+    },
+    {
+     "line": 464,
+     "remove": 0,
+     "insert": [
+      "        if (Core::SaveStateHooks::FirstUseSinceLoad(state_)) {",
+      "            // The restored memory holds another run's state, including its delay line buffers",
+      "            // (host heap pointers). Start from a fresh state without freeing those.",
+      "            auto* const fresh = new (static_cast<void*>(state_)) ReverbInfo::State();",
+      "            InitializeReverbEffect(parameter, *fresh, workbuffer,",
+      "                                   long_size_pre_delay_supported);",
+      "        } else"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/audio_core/renderer/memory/pool_mapper.cpp",
+   "sha256_before": "5ab4c7b7e5a5d8acfdda9e7d7adae55893693d1aad54392750e78eb8cfb5de99",
+   "sha256_after": "6c0040154c516fbb710880bd465869395a9964e313262cea13b6562f8e0e5d59",
+   "ops": [
+    {
+     "line": 6,
+     "remove": 0,
+     "insert": [
+      "#include \"common/logging.h\"",
+      "#include \"core/savestate_hooks.h\""
+     ]
+    },
+    {
+     "line": 94,
+     "remove": 0,
+     "insert": [
+      "    // Save states: after a state file is loaded the renderer does not know the pools the game",
+      "    // attached earlier; use the memory directly.",
+      "    if (Core::SaveStateHooks::LoadedFromFile() && !FillDspAddr(address_info)) {",
+      "        address_info.SetForceMappedDspAddr(address_info.GetCpuAddr());",
+      "    } else"
+     ]
+    },
+    {
+     "line": 181,
+     "remove": 0,
+     "insert": [
+      "        // Save states: after a state file is loaded into a fresh process the game believes this",
+      "        // pool is attached while the renderer has never seen it. Attach it quietly.",
+      "        if (in_params.state != MemoryPoolInfo::State::Invalid &&",
+      "            in_params.state != MemoryPoolInfo::State::Detached &&",
+      "            in_params.state != MemoryPoolInfo::State::Released && !pool.IsMapped() &&",
+      "            in_params.address != 0 && in_params.size != 0 &&",
+      "            Common::Is4KBAligned(in_params.address) && Common::Is4KBAligned(in_params.size)) {",
+      "            LOG_INFO(Service_Audio, \"SaveState: re-attaching memory pool {:#x} size {:#x} state {}\",",
+      "                     in_params.address, in_params.size, static_cast<u32>(in_params.state));",
+      "            auto request = in_params;",
+      "            request.state = MemoryPoolInfo::State::RequestAttach;",
+      "            MemoryPoolInfo::OutStatus unused{};",
+      "            Update(pool, request, unused);",
+      "        }"
+     ]
+    },
+    {
+     "line": 203,
+     "remove": 0,
+     "insert": [
+      "        if (Core::SaveStateHooks::LoadedFromFile() && !pool.IsMapped()) {",
+      "            out_params.state = MemoryPoolInfo::State::Detached;",
+      "            return MemoryPoolInfo::ResultState::Success;",
+      "        }"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/audio_core/renderer/system.cpp",
+   "sha256_before": "da329369fd485d869253a74ae1c2896062c3dce8056a4521ad3896eef1b6b453",
+   "sha256_after": "5d1cdfc1be25b2d54a3dcbfd948a79e327c26abbd80552911f8ba3d047c0c7bd",
+   "ops": [
+    {
+     "line": 36,
+     "remove": 0,
+     "insert": [
+      "#include \"core/savestate_hooks.h\""
+     ]
+    },
+    {
+     "line": 589,
+     "remove": 0,
+     "insert": [
+      "    if (Core::SaveStateHooks::g_restoring_ram.load(std::memory_order_acquire)) {",
+      "        return;",
+      "    }"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/audio_core/sink/sink_stream.cpp",
+   "sha256_before": "aa8cb8a8095ae63049eaeac237436bd0b2ecbf684c828adf4b51375141adcac0",
+   "sha256_after": "384e9d7564015c9d5f56ff90aec08e050251f53bce360d6dfe6acaeaf4230ae0",
+   "ops": [
+    {
+     "line": 22,
+     "remove": 0,
+     "insert": [
+      "#include \"core/savestate_hooks.h\""
+     ]
+    },
+    {
+     "line": 214,
+     "remove": 0,
+     "insert": [
+      "    if (const s64 mute_until =",
+      "            Core::SaveStateHooks::g_audio_mute_until_ms.load(std::memory_order_acquire);",
+      "        mute_until != 0) {",
+      "        const auto since_boot = std::chrono::steady_clock::now().time_since_epoch();",
+      "        const s64 now_ms =",
+      "            std::chrono::duration_cast<std::chrono::milliseconds>(since_boot).count();",
+      "        constexpr s64 fade_ms = 200;",
+      "        if (now_ms < mute_until) {",
+      "            std::memset(output_buffer.data(), 0, num_frames * frame_size_bytes);",
+      "            last_frame.fill(0);",
+      "        } else if (now_ms < mute_until + fade_ms) {",
+      "            const f32 gain = static_cast<f32>(now_ms - mute_until) / static_cast<f32>(fade_ms);",
+      "            const std::size_t total = num_frames * frame_size;",
+      "            for (std::size_t i = 0; i < total; ++i) {",
+      "                output_buffer[i] = static_cast<s16>(static_cast<f32>(output_buffer[i]) * gain);",
+      "            }",
+      "        }",
+      "    }",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/common/address_space.h",
+   "sha256_before": "90ddd55116551ad7221c444193b4d94694e01accf8bc76bc493f0279f31f81b5",
+   "sha256_after": "7b054724f4be4abda66ca0be8925963bb07ac3ae2ee6463fefb9c59ff10f0eb4",
+   "ops": [
+    {
+     "line": 141,
+     "remove": 0,
+     "insert": [
+      "    /// Save states: write/read the allocation bookkeeping.",
+      "    template <typename W>",
+      "    void SaveState(W& w) {",
+      "        std::scoped_lock lock(this->block_mutex);",
+      "        w.Pod(static_cast<u64>(this->blocks.size()));",
+      "        for (const auto& block : this->blocks) {",
+      "            w.Pod(block.virt);",
+      "            w.Pod(static_cast<u8>(block.phys ? 1 : 0));",
+      "        }",
+      "        w.Pod(current_linear_alloc_end);",
+      "    }",
+      "",
+      "    template <typename R>",
+      "    void LoadState(R& r) {",
+      "        std::scoped_lock lock(this->block_mutex);",
+      "        const u64 count = r.template Pod<u64>();",
+      "        if (!r.ok || count > (1ULL << 24)) {",
+      "            r.ok = false;",
+      "            return;",
+      "        }",
+      "        this->blocks.clear();",
+      "        for (u64 n = 0; n < count; ++n) {",
+      "            typename Base::Block block;",
+      "            block.virt = r.template Pod<VaType>();",
+      "            block.phys = r.template Pod<u8>() != 0;",
+      "            this->blocks.push_back(block);",
+      "        }",
+      "        current_linear_alloc_end = r.template Pod<VaType>();",
+      "    }",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/common/fiber.cpp",
+   "sha256_before": "6b3f7059047adc77212ddf69e2edff7abe0dd99fa3bf0ff48507aacb83b84a38",
+   "sha256_after": "dc17778de473eebefd03535aab77cafc0bdfe63cce578d453edeb6512cfcb8ac",
+   "ops": [
+    {
+     "line": 9,
+     "remove": 0,
+     "insert": [
+      "#include <cstring>"
+     ]
+    },
+    {
+     "line": 114,
+     "remove": 0,
+     "insert": [
+      "void Fiber::SaveStackState(std::vector<u8>& out) const {",
+      "    out.clear();",
+      "    const u8* const base = impl->stack_limit;",
+      "    if (base == nullptr || impl->is_thread_fiber) {",
+      "        return;",
+      "    }",
+      "    const u8* const top = base + DEFAULT_STACK_SIZE;",
+      "    const u8* const ctx = reinterpret_cast<const u8*>(impl->context);",
+      "    if (ctx < base || ctx > top) {",
+      "        return;",
+      "    }",
+      "    const u64 ctx_value = static_cast<u64>(reinterpret_cast<uintptr_t>(impl->context));",
+      "    const size_t used = static_cast<size_t>(top - ctx);",
+      "    out.resize(sizeof(u64) + used);",
+      "    std::memcpy(out.data(), &ctx_value, sizeof(u64));",
+      "    if (used > 0) {",
+      "        std::memcpy(out.data() + sizeof(u64), ctx, used);",
+      "    }",
+      "}",
+      "",
+      "bool Fiber::LoadStackState(const std::vector<u8>& in) {",
+      "    if (in.size() < sizeof(u64)) {",
+      "        return false;",
+      "    }",
+      "    u8* const base = impl->stack_limit;",
+      "    if (base == nullptr || impl->is_thread_fiber) {",
+      "        return false;",
+      "    }",
+      "    u64 ctx_value{};",
+      "    std::memcpy(&ctx_value, in.data(), sizeof(u64));",
+      "    u8* const top = base + DEFAULT_STACK_SIZE;",
+      "    u8* const ctx = reinterpret_cast<u8*>(static_cast<uintptr_t>(ctx_value));",
+      "    const size_t used = in.size() - sizeof(u64);",
+      "    if (ctx < base || ctx > top || static_cast<size_t>(top - ctx) != used) {",
+      "        return false;",
+      "    }",
+      "    if (used > 0) {",
+      "        std::memcpy(ctx, in.data() + sizeof(u64), used);",
+      "    }",
+      "    impl->context = reinterpret_cast<boost::context::detail::fcontext_t>(ctx);",
+      "    return true;",
+      "}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/common/fiber.h",
+   "sha256_before": "bf151da3425fc4775018e4832872870a8173ebf4357b617a9110e4d8c2ab4827",
+   "sha256_after": "2ae1a27598260d08821a3bbbf2c3da5aea286fb35f6367e452f8672da49ae0d5",
+   "ops": [
+    {
+     "line": 11,
+     "remove": 0,
+     "insert": [
+      "#include <vector>",
+      "",
+      "#include \"common/common_types.h\""
+     ]
+    },
+    {
+     "line": 51,
+     "remove": 0,
+     "insert": [
+      "",
+      "    /// Save state support: copies the used part of this parked fiber's stack and its context.",
+      "    /// Leaves out empty if the fiber is not parked on its own stack.",
+      "    void SaveStackState(std::vector<u8>& out) const;",
+      "    /// Save state support: restores a stack previously captured with SaveStackState.",
+      "    bool LoadStackState(const std::vector<u8>& in);",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/common/host_memory.cpp",
+   "sha256_before": "6fc04610cbbaa8b86d06f241c69e8329e53b3150a09b11f6dc2392fd81f92983",
+   "sha256_after": "7c22575fc7fb14f5ef9b004ff0b08b791f29caf1b1d2d80a8894220ae9e9c74b",
+   "ops": [
+    {
+     "line": 146,
+     "remove": 0,
+     "insert": [
+      "        // Save state support: prefer a fixed address so pointers into guest RAM stay valid",
+      "        // across runs; fall back to any address if it is taken.",
+      "        const auto reserve_at = [this](u64 wanted, size_t bytes) {",
+      "            constexpr DWORD how = MEM_RESERVE_PLACEHOLDER | MEM_RESERVE;",
+      "            void* const place = reinterpret_cast<void*>(wanted);",
+      "            void* const got =",
+      "                pfn_VirtualAlloc2(process, place, bytes, how, PAGE_NOACCESS, nullptr, 0);",
+      "            return static_cast<u8*>(got);",
+      "        };",
+      "        backing_base = reserve_at(0x0000600000000000ULL, backing_size);",
+      "        if (backing_base == nullptr)"
+     ]
+    },
+    {
+     "line": 164,
+     "remove": 0,
+     "insert": [
+      "        virtual_base = reserve_at(0x0000680000000000ULL, virtual_size);",
+      "        if (virtual_base == nullptr)"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/CMakeLists.txt",
+   "sha256_before": "c44e4cd757ada5537b7337ba112a43d37ce39f591c4c8b8fc84df1ced3ce8a4b",
+   "sha256_after": "2dad90e16fe3d55a62219de3335ce694782d6615d0ef1fa0e65e771244ac3ebc",
+   "ops": [
+    {
+     "line": 300,
+     "remove": 0,
+     "insert": [
+      "    hle/kernel/k_save_state.cpp",
+      "    savestate_hooks.cpp",
+      "    savestate_hooks.h",
+      "    hle/kernel/k_save_state.h"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/core.cpp",
+   "sha256_before": "f1eeb5e494bdb782055bd46b7c97e77b2a8363a07cac2a2ca0c4aec2b02ce2d2",
+   "sha256_after": "4dcca8e6b7372a1b4de0b7dffd382f23817f480ae81ea279bc2b4740a9837799",
+   "ops": [
+    {
+     "line": 34,
+     "remove": 0,
+     "insert": [
+      "#include \"core/hle/kernel/k_save_state.h\""
+     ]
+    },
+    {
+     "line": 386,
+     "remove": 0,
+     "insert": [
+      "        Kernel::SaveStateAccess::Discard();"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/kernel/board/nintendo/nx/k_system_control.cpp",
+   "sha256_before": "e8bdbfd87c47aed95b6dc4f59cf3ec9aa9c714138653acb547aa0f785f13dfc2",
+   "sha256_after": "1e222cbaa0eea401c60b05e6aff518bf6c250beb6a7960cda24e836b750c432f",
+   "ops": [
+    {
+     "line": 7,
+     "remove": 0,
+     "insert": [
+      "#include <atomic>"
+     ]
+    },
+    {
+     "line": 206,
+     "remove": 1,
+     "insert": [
+      "    // Save state support: use a deterministic sequence so the kernel lays its tables out the",
+      "    // same way on every boot.",
+      "    static std::atomic<u32> save_state_rng_counter{0};",
+      "    std::mt19937 engine(0x5A7E57A7U + save_state_rng_counter.fetch_add(1));",
+      "    return GenerateUniformRange(min, max, engine);"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/kernel/global_scheduler_context.cpp",
+   "sha256_before": "8799c3cb49d31e9e9aed4886b722ebb6011681e8916c868cbecac72374129bfe",
+   "sha256_after": "8518a4cc7971ca025e621fe6cca2f47b5f921a7fb55ac3839f1e4677a7725fe8",
+   "ops": [
+    {
+     "line": 33,
+     "remove": 0,
+     "insert": [
+      "    // After a save state load the list comes from the run that made the state, so a live thread",
+      "    // may be missing from it; erasing end() would corrupt memory.",
+      "    if (std::ranges::count(m_thread_list, thread) == 0) {",
+      "        return;",
+      "    }"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/kernel/global_scheduler_context.h",
+   "sha256_before": "25bea61a4d6d69951b41797bd5e55787cd9cd7c134cf0444c4c04158e60d0abc",
+   "sha256_after": "9cd7f414f85433c928933c6cc2f07ea9cbf89084a9a713d79d4c557a7b1d63b9",
+   "ops": [
+    {
+     "line": 33,
+     "remove": 0,
+     "insert": [
+      "    friend struct SaveStateAccess;"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/kernel/k_address_arbiter.h",
+   "sha256_before": "5bba5a71424c8d2093adda499562212ad64fba01fd17e8c8dfbf2d12ab1b6b57",
+   "sha256_after": "aa0283580125dbf77092759d07b6a00eac335099916c37e4b7ac7a82c7e13126",
+   "ops": [
+    {
+     "line": 22,
+     "remove": 0,
+     "insert": [
+      "    friend struct SaveStateAccess;"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/kernel/k_condition_variable.cpp",
+   "sha256_before": "93a8cb79d2402094529d71e5d598f7179686c7e16e97c4ef5b35b30834583361",
+   "sha256_after": "4ee3e870d99db19fa7bc9e6c1c04357adafe58126dac25454e241b854012ea6a",
+   "ops": [
+    {
+     "line": 280,
+     "remove": 0,
+     "insert": [
+      "    // Save state support: a thread restored from a save state re-enters this wait.",
+      "    const u8 restore_mode = cur_thread->GetSaveStateWaitMode();",
+      "    cur_thread->SetSaveStateWaitMode(0);",
+      "    if (restore_mode == 2) {",
+      "        // It had already been signalled and was waiting to take the lock back.",
+      "        u32 lock_value{};",
+      "        R_UNLESS(ReadFromUser(m_kernel, std::addressof(lock_value), addr),",
+      "                 ResultInvalidCurrentMemory);",
+      "        R_RETURN(WaitForAddress(m_kernel, lock_value & ~Svc::HandleWaitMask, addr, value));",
+      "    }",
+      ""
+     ]
+    },
+    {
+     "line": 290,
+     "remove": 0,
+     "insert": [
+      "        // (Skipped for a restored thread that had already released the lock.)",
+      "        if (restore_mode != 1)"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/kernel/k_condition_variable.h",
+   "sha256_before": "651147fd86d98ff0f1f044dcdf48ed5f35db5fc3241deb90c04be205507edf1c",
+   "sha256_after": "f6d6b8e82633d028b15bc53b8438cdd828375320e6970de820473b6b6485f352",
+   "ops": [
+    {
+     "line": 21,
+     "remove": 0,
+     "insert": [
+      "    friend struct SaveStateAccess;"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/kernel/k_dynamic_page_manager.h",
+   "sha256_before": "529c464cc8765b8cd73a791f97ad854ed994e118959efc9274ed69c3d9e0c651",
+   "sha256_after": "91fb1a5234676a58ed8d02fa8a9f40d767f476ba6b00200a1fc93f543a4027c6",
+   "ops": [
+    {
+     "line": 21,
+     "remove": 0,
+     "insert": [
+      "    friend struct SaveStateAccess;"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/kernel/k_handle_table.h",
+   "sha256_before": "8044e4cbbb7dc90fefb4780c7f4a49afc02817afad5ff2b5433b6d99a5442957",
+   "sha256_after": "7db930119f52f8fdc3c69e9a4cba64bcff4606543e4432d94907c54c323aa38f",
+   "ops": [
+    {
+     "line": 27,
+     "remove": 0,
+     "insert": [
+      "    friend struct SaveStateAccess;"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/kernel/k_hardware_timer.h",
+   "sha256_before": "b225ce9b09480f26c9816021ad7b0c18a9f34e8cab62d7101e0ce37481418d33",
+   "sha256_after": "6ca5d8a67a96ce992342d2f909de2b852d2164c3c62514b5a7264f8f8bded7c0",
+   "ops": [
+    {
+     "line": 18,
+     "remove": 0,
+     "insert": [
+      "    friend struct SaveStateAccess;"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/kernel/k_hardware_timer_base.h",
+   "sha256_before": "3a20e2336b4a54b03d5e3c27a62250409bb403ff6f7c5f1e48b9331cc6bf04ad",
+   "sha256_after": "ed734a2d064c7a13547f692759c7761327dc04bb1f0a86beeb463f612f58bad8",
+   "ops": [
+    {
+     "line": 13,
+     "remove": 0,
+     "insert": [
+      "    friend struct SaveStateAccess;"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/kernel/k_memory_manager.h",
+   "sha256_before": "d68c8246055c677e13433e44f390d9f7271cd4a4e38df16f6f7faa501326483e",
+   "sha256_after": "8bbca53441bc7092b0d94c9bf38271d310f7cba35d9f87a52fec19a74cdebe43",
+   "ops": [
+    {
+     "line": 28,
+     "remove": 0,
+     "insert": [
+      "    friend struct SaveStateAccess;"
+     ]
+    },
+    {
+     "line": 193,
+     "remove": 0,
+     "insert": [
+      "        friend struct SaveStateAccess;"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/kernel/k_page_heap.h",
+   "sha256_before": "8b2e0b31b90d6c0ee2c80bc2e2bbe05115ff1e9864a1715da4bf45420b65855c",
+   "sha256_after": "af35a18e1fdbd95903bfc314c29d235ca719c0587dbe4e933e1a9e36a46eae6b",
+   "ops": [
+    {
+     "line": 21,
+     "remove": 0,
+     "insert": [
+      "    friend struct SaveStateAccess;"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/kernel/k_page_table_base.cpp",
+   "sha256_before": "dd71a137aed2545855fd376169f22a7dc52bb5864707797e1f701b97291799b1",
+   "sha256_after": "bfa59bcd4e8196c63fdd1645bc2958f76436cd2a526ebca97e1f874d44bbc837",
+   "ops": [
+    {
+     "line": 7,
+     "remove": 0,
+     "insert": [
+      "#include <utility>"
+     ]
+    },
+    {
+     "line": 505,
+     "remove": 0,
+     "insert": [
+      "",
+      "    // Process objects return to the kernel slab without running C++ destructors.",
+      "    // Release the host entries only after the final memory block walk.",
+      "    Common::PageTable retired;",
+      "    std::swap(retired, m_impl);"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/kernel/k_page_table_base.h",
+   "sha256_before": "0e6fc03b51ce0b7d97fca1fd71d0ee6ae86af95b3f26f5ea7c9bcc39754b4f30",
+   "sha256_after": "c3fe513fa9904d21c771aa0892d9a9d23ecf3ad663851bdbe4a32803ab2c7d55",
+   "ops": [
+    {
+     "line": 55,
+     "remove": 0,
+     "insert": [
+      "    friend struct SaveStateAccess;"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/kernel/k_page_table_slab_heap.h",
+   "sha256_before": "29feee32aad52fc0c855551502c62105604f9511aaa462b47ce9e3fa09511689",
+   "sha256_after": "c5e95314506a15b87f75226c349336e423240c335069cf091f644c43d672f2c3",
+   "ops": [
+    {
+     "line": 31,
+     "remove": 0,
+     "insert": [
+      "    friend struct SaveStateAccess;"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/kernel/k_process.cpp",
+   "sha256_before": "6490c766bd3ff6621df7a7e8776d6c0994788e9cb9faa4bf58bda06adf868ec4",
+   "sha256_after": "43a295ba5a0d80fed292a78e4d504b49b5d4dae7c74eed6aa9b9a8853784f268",
+   "ops": [
+    {
+     "line": 123,
+     "remove": 0,
+     "insert": [
+      "    // Save state support: a fixed seed keeps the game's own memory layout the same on every boot."
+     ]
+    },
+    {
+     "line": 124,
+     "remove": 1,
+     "insert": [
+      "                                                       : 0x5A7E57A7U);"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/kernel/k_process.h",
+   "sha256_before": "48dd47ad4149127a9bc062470e450b8a13dd6d7f45be521fcaff104fec2a7050",
+   "sha256_after": "435923ce84e2c931e9f33bddbbe4a1860d02b7316d63080d9205be0c01276aef",
+   "ops": [
+    {
+     "line": 42,
+     "remove": 0,
+     "insert": [
+      "    friend struct SaveStateAccess;"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/kernel/k_slab_heap.h",
+   "sha256_before": "278322f27f1492c9c8c0716ce3ccd1cd62921a8a0a7067cf6a8a266acc1d894b",
+   "sha256_after": "e9357ec806eb94e1c0e31eff52b78942575a8857755000eaf330e9ef3ef9890d",
+   "ops": [
+    {
+     "line": 17,
+     "remove": 0,
+     "insert": [
+      "namespace Kernel {",
+      "struct SaveStateAccess;",
+      "}",
+      ""
+     ]
+    },
+    {
+     "line": 24,
+     "remove": 0,
+     "insert": [
+      "    friend struct ::Kernel::SaveStateAccess;"
+     ]
+    },
+    {
+     "line": 78,
+     "remove": 0,
+     "insert": [
+      "    friend struct ::Kernel::SaveStateAccess;"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/kernel/k_synchronization_object.h",
+   "sha256_before": "89be3f52cad91132dc93c7cbd45932c9b04d7ad355bfcb766b0c54cf9e7ec34b",
+   "sha256_after": "3eb1799032f1b1cbbee666ca57d217d0301e5c909fcb428df49b0851ae6dbeaa",
+   "ops": [
+    {
+     "line": 19,
+     "remove": 0,
+     "insert": [
+      "    friend struct SaveStateAccess;"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/kernel/k_thread.cpp",
+   "sha256_before": "886ae68002b721aa8f4edc4c2fe66db8996adbbf858ee9d1338114f760b5900a",
+   "sha256_after": "3d1cf9838642454e1483cb917d67a740066e427bf4a3b8cd70e8305aea469a40",
+   "ops": [
+    {
+     "line": 818,
+     "remove": 0,
+     "insert": [
+      "        // Save state support: a runnable thread that is in the middle of a system call is",
+      "        // suspended when the call finishes (see SuspendIfRequested), never part-way through it.",
+      "        if (this->GetStackParameters().is_calling_svc &&",
+      "            this->GetState() == ThreadState::Runnable) {",
+      "            return;",
+      "        }",
+      ""
+     ]
+    },
+    {
+     "line": 822,
+     "remove": 0,
+     "insert": [
+      "    void KThread::SuspendIfRequested() {",
+      "        KScopedSchedulerLock sl{m_kernel};",
+      "        if (this->IsSuspendRequested()) {",
+      "            this->TrySuspend();",
+      "        }",
+      "    }",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/kernel/k_thread.h",
+   "sha256_before": "6a09707f9145a09f0ce14377e9ffa94b3e3b63f272f47e9e13ef71e05d187065",
+   "sha256_after": "cc3b472c8a265e7a9e77b10afa8e4db7b76626a9dbe91e2eb0518ee43c256dcd",
+   "ops": [
+    {
+     "line": 135,
+     "remove": 0,
+     "insert": [
+      "    friend struct SaveStateAccess;"
+     ]
+    },
+    {
+     "line": 141,
+     "remove": 0,
+     "insert": [
+      "public:",
+      "    /// Save state support: how a restored thread re-enters a condition variable wait.",
+      "    /// 0 = normal, 1 = already released the lock, 2 = already signalled and waiting for the lock.",
+      "    u8 GetSaveStateWaitMode() const {",
+      "        return m_save_state_wait_mode;",
+      "    }",
+      "    void SetSaveStateWaitMode(u8 mode) {",
+      "        m_save_state_wait_mode = mode;",
+      "    }",
+      "    /// Save state support: applies a suspension that was deferred while in a system call.",
+      "    void SuspendIfRequested();",
+      ""
+     ]
+    },
+    {
+     "line": 906,
+     "remove": 0,
+     "insert": [
+      "    u8 m_save_state_wait_mode{};"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/kernel/kernel.cpp",
+   "sha256_before": "3e7b554871287afe71eedaefb80aabdfbf68754f2259f46c02fb783ce09a667d",
+   "sha256_after": "777bf04057ef899d6f968e866119415987169c416a515c762ead5f237fe8e210",
+   "ops": [
+    {
+     "line": 139,
+     "remove": 0,
+     "insert": [
+      "        auto* const closing_application = application_process;"
+     ]
+    },
+    {
+     "line": 190,
+     "remove": 0,
+     "insert": [
+      "            // At shutdown the CPU and renderer have stopped. A retained application",
+      "            // can outlive its last session without ever reaching process finalization.",
+      "            // Only a still-registered object can own an outstanding table here.",
+      "            if (closing_application && registered_objects.contains(closing_application) &&",
+      "                closing_application->GetReferenceCount() != 0) {",
+      "                Common::PageTable retired;",
+      "                std::swap(retired, closing_application->GetPageTable().GetImpl());",
+      "            }"
+     ]
+    },
+    {
+     "line": 1328,
+     "remove": 0,
+     "insert": [
+      "void KernelCore::CollectSaveStateRegions(std::vector<std::pair<void*, std::size_t>>& out) {",
+      "    out.emplace_back(static_cast<void*>(slab_heap_container.get()), sizeof(SlabHeapContainer));",
+      "    out.emplace_back(static_cast<void*>(std::addressof(impl->page_buffer_slab_heap)),",
+      "                     sizeof(impl->page_buffer_slab_heap));",
+      "#define SAVE_STATE_OPTIONAL(name)                                                                  \\",
+      "    if (impl->name) {                                                                              \\",
+      "        out.emplace_back(static_cast<void*>(std::addressof(*impl->name)), sizeof(*impl->name));    \\",
+      "    }",
+      "    SAVE_STATE_OPTIONAL(hardware_timer)",
+      "    SAVE_STATE_OPTIONAL(global_object_list_container)",
+      "    SAVE_STATE_OPTIONAL(object_name_global_data)",
+      "    SAVE_STATE_OPTIONAL(memory_manager)",
+      "    SAVE_STATE_OPTIONAL(resource_manager_page_manager)",
+      "    SAVE_STATE_OPTIONAL(page_table_heap)",
+      "    SAVE_STATE_OPTIONAL(app_memory_block_heap)",
+      "    SAVE_STATE_OPTIONAL(sys_memory_block_heap)",
+      "    SAVE_STATE_OPTIONAL(block_info_heap)",
+      "    SAVE_STATE_OPTIONAL(app_page_table_manager)",
+      "    SAVE_STATE_OPTIONAL(sys_page_table_manager)",
+      "    SAVE_STATE_OPTIONAL(app_memory_block_manager)",
+      "    SAVE_STATE_OPTIONAL(sys_memory_block_manager)",
+      "    SAVE_STATE_OPTIONAL(app_block_info_manager)",
+      "    SAVE_STATE_OPTIONAL(sys_block_info_manager)",
+      "    SAVE_STATE_OPTIONAL(app_system_resource)",
+      "    SAVE_STATE_OPTIONAL(sys_system_resource)",
+      "#undef SAVE_STATE_OPTIONAL",
+      "}",
+      "",
+      "void KernelCore::SaveStateGetRegisteredObjects(std::vector<KAutoObject*>& objects,",
+      "                                               std::vector<KAutoObject*>& in_use_objects) {",
+      "    {",
+      "        std::scoped_lock lk{impl->registered_objects_lock};",
+      "        objects.assign(impl->registered_objects.begin(), impl->registered_objects.end());",
+      "    }",
+      "    {",
+      "        std::scoped_lock lk{impl->registered_in_use_objects_lock};",
+      "        in_use_objects.assign(impl->registered_in_use_objects.begin(),",
+      "                              impl->registered_in_use_objects.end());",
+      "    }",
+      "}",
+      "",
+      "void KernelCore::SaveStateSetRegisteredObjects(const std::vector<KAutoObject*>& objects,",
+      "                                               const std::vector<KAutoObject*>& in_use_objects) {",
+      "    {",
+      "        std::scoped_lock lk{impl->registered_objects_lock};",
+      "        impl->registered_objects.clear();",
+      "        impl->registered_objects.insert(objects.begin(), objects.end());",
+      "    }",
+      "    {",
+      "        std::scoped_lock lk{impl->registered_in_use_objects_lock};",
+      "        impl->registered_in_use_objects.clear();",
+      "        impl->registered_in_use_objects.insert(in_use_objects.begin(), in_use_objects.end());",
+      "    }",
+      "}",
+      "",
+      "void KernelCore::SaveStateSingletons(std::vector<std::pair<void*, std::size_t>>& out) {",
+      "    out.emplace_back(static_cast<void*>(this), sizeof(KernelCore));",
+      "    out.emplace_back(static_cast<void*>(impl.get()), sizeof(Impl));",
+      "    out.emplace_back(static_cast<void*>(std::addressof(impl->system)), sizeof(Core::System));",
+      "}",
+      "",
+      "std::vector<KProcess*> KernelCore::SaveStateGetProcesses() {",
+      "    std::scoped_lock lk{impl->process_list_lock};",
+      "    return impl->process_list;",
+      "}",
+      "",
+      "KDynamicPageManager* KernelCore::SaveStateResourcePageManager() {",
+      "    return impl->resource_manager_page_manager ? std::addressof(*impl->resource_manager_page_manager)",
+      "                                               : nullptr;",
+      "}",
+      "",
+      "KPageTableSlabHeap* KernelCore::SaveStatePageTableHeap() {",
+      "    return impl->page_table_heap ? std::addressof(*impl->page_table_heap) : nullptr;",
+      "}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/kernel/kernel.h",
+   "sha256_before": "4586493d2b77fe6ea555c95c76abc210e64ed8a2e4b3ac4bd29cf4f575b4a16c",
+   "sha256_after": "e1819b1275d230c00f89f36f7fadbb3dc3d67e6c4f76a22cacc7c9672e220320",
+   "ops": [
+    {
+     "line": 14,
+     "remove": 0,
+     "insert": [
+      "#include <utility>"
+     ]
+    },
+    {
+     "line": 51,
+     "remove": 0,
+     "insert": [
+      "class KPageTableSlabHeap;"
+     ]
+    },
+    {
+     "line": 330,
+     "remove": 0,
+     "insert": [
+      "public:",
+      "    /// Save state support (experimental): host-side kernel state that lives outside guest RAM.",
+      "    void CollectSaveStateRegions(std::vector<std::pair<void*, std::size_t>>& out);",
+      "    void SaveStateGetRegisteredObjects(std::vector<KAutoObject*>& objects,",
+      "                                       std::vector<KAutoObject*>& in_use_objects);",
+      "    void SaveStateSetRegisteredObjects(const std::vector<KAutoObject*>& objects,",
+      "                                       const std::vector<KAutoObject*>& in_use_objects);",
+      "    std::vector<KProcess*> SaveStateGetProcesses();",
+      "    void SaveStateSingletons(std::vector<std::pair<void*, std::size_t>>& out);",
+      "    KDynamicPageManager* SaveStateResourcePageManager();",
+      "    KPageTableSlabHeap* SaveStatePageTableHeap();",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/kernel/svc.cpp",
+   "sha256_before": "2c21dd548f7b89d79606e43e32fcfb243b7e40bf247e67e2be6186c2edccb680",
+   "sha256_after": "a3de52b2f91425352e9d58f82d877a81c5b0da7f78459eed3e75915fa0e9b698",
+   "ops": [
+    {
+     "line": 2504,
+     "remove": 0,
+     "insert": [
+      "    // Save state support: remember which system call this thread is inside.",
+      "    {",
+      "        auto& sp = GetCurrentThread(kernel).GetStackParameters();",
+      "        sp.current_svc_id = static_cast<u8>(imm);",
+      "        sp.is_calling_svc = true;",
+      "    }"
+     ]
+    },
+    {
+     "line": 2514,
+     "remove": 0,
+     "insert": [
+      "    // Save state support: the call is complete and its results are stored, so a suspension that",
+      "    // was requested while it ran can take effect now.",
+      "    {",
+      "        auto& current_thread = GetCurrentThread(kernel);",
+      "        current_thread.GetStackParameters().is_calling_svc = false;",
+      "        if (current_thread.IsSuspendRequested()) {",
+      "            current_thread.SuspendIfRequested();",
+      "        }",
+      "    }"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/service/kernel_helpers.cpp",
+   "sha256_before": "bf25cf8cc695882afbb0a4f1243c57526e029b402f0770000eaec3cc0a60eac6",
+   "sha256_after": "1e82826807af904de706e319d158659378bc890ec0e9a247ca30fbacf587d7c2",
+   "ops": [
+    {
+     "line": 13,
+     "remove": 0,
+     "insert": [
+      "#include \"core/savestate_hooks.h\""
+     ]
+    },
+    {
+     "line": 63,
+     "remove": 0,
+     "insert": [
+      "    Core::SaveStateHooks::NameObject(event, name);"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/service/nvdrv/core/nvmap.cpp",
+   "sha256_before": "5ff0ec4fb3f6e6f2860a2c92260d718c7104a558a2810473e243461964987409",
+   "sha256_after": "c250ba3becf1db66cd21329ed2e635c5d1bd2716993278cb09218a82b3a6af5d",
+   "ops": [
+    {
+     "line": 9,
+     "remove": 0,
+     "insert": [
+      "#include <string>",
+      "#include <vector>"
+     ]
+    },
+    {
+     "line": 16,
+     "remove": 0,
+     "insert": [
+      "#include \"core/savestate_hooks.h\""
+     ]
+    },
+    {
+     "line": 77,
+     "remove": 0,
+     "insert": [
+      "void NvMap::RegisterSaveState() {",
+      "    // Save states: the game refers to its graphics memory by handle number, so the handle table",
+      "    // travels with a state file and is rebuilt (and mapped again) when the file is loaded.",
+      "    Core::SaveStateHooks::Register(",
+      "        \"nvmap\", this,",
+      "        [this](Core::SaveStateHooks::Writer& w) {",
+      "            std::scoped_lock lock(handles_lock);",
+      "            w.Pod(next_handle_id.load());",
+      "            w.Pod(static_cast<u32>(handles.size()));",
+      "            for (auto& entry : handles) {",
+      "                auto& h = entry.second;",
+      "                std::scoped_lock hl(h->mutex);",
+      "                w.Pod(h->id);",
+      "                w.Pod(h->size);",
+      "                w.Pod(h->aligned_size);",
+      "                w.Pod(h->orig_size);",
+      "                w.Pod(h->align);",
+      "                w.Pod(h->dupes);",
+      "                w.Pod(h->internal_dupes);",
+      "                w.Pod(h->pins);",
+      "                w.Pod(h->flags.raw);",
+      "                w.Pod(static_cast<u64>(h->address));",
+      "                w.Pod(static_cast<u8>(h->is_shared_mem_mapped ? 1 : 0));",
+      "                w.Pod(h->kind);",
+      "                w.Pod(static_cast<u8>(h->allocated ? 1 : 0));",
+      "                w.Pod(static_cast<u64>(h->session_id.id));",
+      "                w.Pod(static_cast<u8>(h->d_address != 0 ? 1 : 0));",
+      "            }",
+      "        },",
+      "        [this](Core::SaveStateHooks::Reader& r) {",
+      "            struct Saved {",
+      "                u32 id;",
+      "                u64 size, aligned_size, orig_size, align;",
+      "                s32 dupes, internal_dupes;",
+      "                s64 pins;",
+      "                u32 flags;",
+      "                u64 address;",
+      "                bool shared;",
+      "                u8 kind;",
+      "                bool allocated;",
+      "                u64 session;",
+      "                bool mapped;",
+      "            };",
+      "            const u32 next_id = r.Pod<u32>();",
+      "            const u32 count = r.Pod<u32>();",
+      "            if (!r.ok || count > (1U << 20)) {",
+      "                r.ok = false;",
+      "                return;",
+      "            }",
+      "            std::vector<Saved> saved(count);",
+      "            ankerl::unordered_dense::map<u32, std::size_t> by_id;",
+      "            for (u32 n = 0; n < count; ++n) {",
+      "                Saved& e = saved[n];",
+      "                e.id = r.Pod<u32>();",
+      "                e.size = r.Pod<u64>();",
+      "                e.aligned_size = r.Pod<u64>();",
+      "                e.orig_size = r.Pod<u64>();",
+      "                e.align = r.Pod<u64>();",
+      "                e.dupes = r.Pod<s32>();",
+      "                e.internal_dupes = r.Pod<s32>();",
+      "                e.pins = r.Pod<s64>();",
+      "                e.flags = r.Pod<u32>();",
+      "                e.address = r.Pod<u64>();",
+      "                e.shared = r.Pod<u8>() != 0;",
+      "                e.kind = r.Pod<u8>();",
+      "                e.allocated = r.Pod<u8>() != 0;",
+      "                e.session = r.Pod<u64>();",
+      "                e.mapped = r.Pod<u8>() != 0;",
+      "                by_id.emplace(e.id, n);",
+      "            }",
+      "            if (!r.ok) {",
+      "                return;",
+      "            }",
+      "            const auto set_pins = [this](const std::shared_ptr<Handle>& h, s64 pins) {",
+      "                std::scoped_lock hl(h->mutex);",
+      "                std::scoped_lock ql(unmap_queue_lock);",
+      "                h->pins = pins > 0 ? pins : 0;",
+      "                if (h->pins == 0 && h->d_address != 0 && !h->unmap_queue_entry) {",
+      "                    unmap_queue.push_back(h);",
+      "                    h->unmap_queue_entry = std::prev(unmap_queue.end());",
+      "                } else if (h->pins > 0 && h->unmap_queue_entry) {",
+      "                    unmap_queue.erase(*h->unmap_queue_entry);",
+      "                    h->unmap_queue_entry.reset();",
+      "                }",
+      "            };",
+      "            // Handles this run already has in the same shape stay exactly as they are (their",
+      "            // device mapping is still right); everything else is dropped and created again.",
+      "            decltype(handles) copy;",
+      "            {",
+      "                std::scoped_lock lock(handles_lock);",
+      "                copy = handles;",
+      "            }",
+      "            ankerl::unordered_dense::set<u32> kept;",
+      "            for (auto& entry : copy) {",
+      "                auto& h = entry.second;",
+      "                const auto it = by_id.find(entry.first);",
+      "                bool keep = false;",
+      "                if (it != by_id.end()) {",
+      "                    const Saved& e = saved[it->second];",
+      "                    std::scoped_lock hl(h->mutex);",
+      "                    keep = !Core::SaveStateHooks::g_rebuild_graphics.load() && h->size == e.size &&",
+      "                           h->aligned_size == e.aligned_size &&",
+      "                           static_cast<u64>(h->address) == e.address &&",
+      "                           h->allocated == e.allocated &&",
+      "                           static_cast<u64>(h->session_id.id) == e.session &&",
+      "                           (h->d_address != 0) == e.mapped && h->pin_virt_address == 0;",
+      "                    if (keep) {",
+      "                        h->orig_size = e.orig_size;",
+      "                        h->align = e.align;",
+      "                        h->dupes = e.dupes;",
+      "                        h->internal_dupes = e.internal_dupes;",
+      "                        h->flags.raw = e.flags;",
+      "                        h->is_shared_mem_mapped = e.shared;",
+      "                        h->kind = e.kind;",
+      "                    }",
+      "                }",
+      "                if (keep) {",
+      "                    set_pins(h, saved[it->second].pins);",
+      "                    kept.insert(entry.first);",
+      "                    continue;",
+      "                }",
+      "                {",
+      "                    std::scoped_lock hl(h->mutex);",
+      "                    std::scoped_lock ql(unmap_queue_lock);",
+      "                    if (h->d_address) {",
+      "                        UnmapHandle(*h);",
+      "                    } else if (h->unmap_queue_entry) {",
+      "                        unmap_queue.erase(*h->unmap_queue_entry);",
+      "                        h->unmap_queue_entry.reset();",
+      "                    }",
+      "                    h->pins = 0;",
+      "                }",
+      "                std::scoped_lock lock(handles_lock);",
+      "                handles.erase(entry.first);",
+      "            }",
+      "            for (const Saved& e : saved) {",
+      "                if (kept.contains(e.id)) {",
+      "                    continue;",
+      "                }",
+      "                auto h = std::make_shared<Handle>(e.size, e.id);",
+      "                h->aligned_size = e.aligned_size;",
+      "                h->orig_size = e.orig_size;",
+      "                h->align = e.align;",
+      "                h->dupes = e.dupes;",
+      "                h->internal_dupes = e.internal_dupes;",
+      "                h->flags.raw = e.flags;",
+      "                h->address = static_cast<VAddr>(e.address);",
+      "                h->is_shared_mem_mapped = e.shared;",
+      "                h->kind = e.kind;",
+      "                h->allocated = e.allocated;",
+      "                h->session_id.id = static_cast<size_t>(e.session);",
+      "                AddHandle(h);",
+      "                if (e.mapped && h->allocated && h->address != 0) {",
+      "                    PinHandle(e.id, false);",
+      "                    set_pins(h, e.pins);",
+      "                }",
+      "            }",
+      "            next_handle_id.store(next_id);",
+      "            Core::SaveStateHooks::Note(std::to_string(kept.size()) + \"/\" + std::to_string(count) +",
+      "                                       \" graphics handles kept\");",
+      "        });",
+      "}",
+      "",
+      "bool NvMap::SaveStateFindHandle(DAddr address, u32& id, u64& offset, u64& remaining) {",
+      "    std::scoped_lock lock(handles_lock);",
+      "    for (auto& [handle_id, h] : handles) {",
+      "        if (h->d_address != 0 && address >= h->d_address &&",
+      "            address < h->d_address + h->aligned_size) {",
+      "            id = handle_id;",
+      "            offset = address - h->d_address;",
+      "            remaining = h->aligned_size - offset;",
+      "            return true;",
+      "        }",
+      "    }",
+      "    return false;",
+      "}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/service/nvdrv/core/nvmap.h",
+   "sha256_before": "b7801d106e39b481538a520a46f7bd323b42e75eb24a6a889f39711a7645c8b0",
+   "sha256_after": "92f6ee9ff66e93fcf7189ab214bd88284612f4d87e1e2ed33866d051fdd59be0",
+   "ops": [
+    {
+     "line": 22,
+     "remove": 0,
+     "insert": [
+      "#include \"core/savestate_hooks.h\""
+     ]
+    },
+    {
+     "line": 160,
+     "remove": 0,
+     "insert": [
+      "    /// Save states: find the handle whose device mapping contains an address.",
+      "    bool SaveStateFindHandle(DAddr address, u32& id, u64& offset, u64& remaining);",
+      ""
+     ]
+    },
+    {
+     "line": 189,
+     "remove": 0,
+     "insert": [
+      "",
+      "    void RegisterSaveState();",
+      "    Core::SaveStateHooks::Registration save_state_registration{this, [this] { RegisterSaveState(); }};"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/service/nvdrv/core/syncpoint_manager.cpp",
+   "sha256_before": "85cb0397142d4235c0627537d6eebe9a480f3a3af96fcfb54dcb46eb9578db8d",
+   "sha256_after": "61b319a0fbf55f7374e7d3061cb7442209f4ef4f15c3e9aad51b28a5247ea4d0",
+   "ops": [
+    {
+     "line": 7,
+     "remove": 0,
+     "insert": [
+      "#include \"core/savestate_hooks.h\""
+     ]
+    },
+    {
+     "line": 12,
+     "remove": 0,
+     "insert": [
+      "    // Save states: the game holds fence values, so the counters travel with a state file.",
+      "    Core::SaveStateHooks::Register(",
+      "        \"syncpoints\", this,",
+      "        [this](Core::SaveStateHooks::Writer& w) {",
+      "            std::scoped_lock lk{reservation_lock};",
+      "            for (u32 id = 0; id < SyncpointCount; ++id) {",
+      "                const auto& sp = syncpoints[id];",
+      "                w.Pod(static_cast<u8>(sp.reserved ? 1 : 0));",
+      "                w.Pod(static_cast<u8>(sp.interface_managed ? 1 : 0));",
+      "                w.Pod(sp.counter_min.load());",
+      "                w.Pod(sp.counter_max.load());",
+      "                w.Pod(host1x.GetSyncpointManager().GetGuestSyncpointValue(id));",
+      "            }",
+      "        },",
+      "        [this](Core::SaveStateHooks::Reader& r) {",
+      "            std::scoped_lock lk{reservation_lock};",
+      "            for (u32 id = 0; id < SyncpointCount && r.ok; ++id) {",
+      "                auto& sp = syncpoints[id];",
+      "                const bool reserved = r.Pod<u8>() != 0;",
+      "                const bool interface_managed = r.Pod<u8>() != 0;",
+      "                const u32 counter_min = r.Pod<u32>();",
+      "                const u32 counter_max = r.Pod<u32>();",
+      "                const u32 guest = r.Pod<u32>();",
+      "                if (!r.ok) {",
+      "                    break;",
+      "                }",
+      "                sp.reserved = reserved;",
+      "                sp.interface_managed = interface_managed;",
+      "                // Work that was still queued when the state was saved counts as finished.",
+      "                const u32 target = reserved && counter_max > guest ? counter_max : guest;",
+      "                sp.counter_min.store(reserved && counter_min != 0 ? target : counter_min);",
+      "                sp.counter_max.store(counter_max);",
+      "                host1x.GetSyncpointManager().SaveStateSet(id, target);",
+      "            }",
+      "        });",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/service/nvdrv/core/syncpoint_manager.h",
+   "sha256_before": "6deefdbb21cc984f9df0ebce53762da3bccd4d31550aab393a4b271b000dce09",
+   "sha256_after": "f9728722d5dd6b287c6e8400b920e7dff9c41292e50a9f3a16c89e096b8bfb6b",
+   "ops": [
+    {
+     "line": 13,
+     "remove": 0,
+     "insert": [
+      "#include \"core/savestate_hooks.h\""
+     ]
+    },
+    {
+     "line": 132,
+     "remove": 0,
+     "insert": [
+      "",
+      "    Core::SaveStateHooks::Registration save_state_registration{this};"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/service/nvdrv/devices/nvdevice.h",
+   "sha256_before": "68c4f511ff3ed262c0d884ead8c5921089d63e85bd236893816b6bb981206eb1",
+   "sha256_after": "34e75926bf321e44518acccd1ffb7c3c107483749e7a140725229463069672f6",
+   "ops": [
+    {
+     "line": 6,
+     "remove": 0,
+     "insert": [
+      "#include <array>"
+     ]
+    },
+    {
+     "line": 30,
+     "remove": 0,
+     "insert": [
+      "    /// Save states: a few plain per-device values (meaning is up to the device). With",
+      "    /// write_back the values are applied to the device instead of read from it.",
+      "    virtual void SaveStateFields(std::array<u32, 4>& fields, bool write_back) {",
+      "        (void)fields;",
+      "        (void)write_back;",
+      "    }",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/service/nvdrv/devices/nvhost_as_gpu.cpp",
+   "sha256_before": "ae4f5ca6cdb276fa64ff3088322b02d3bd7e58780babc1f16942b47a06e34174",
+   "sha256_after": "693e423e37191f9dff455a563d2cce347aa1847ed21bfc3759034ca8c8a0c124",
+   "ops": [
+    {
+     "line": 8,
+     "remove": 0,
+     "insert": [
+      "#include <algorithm>"
+     ]
+    },
+    {
+     "line": 9,
+     "remove": 0,
+     "insert": [
+      "#include <map>",
+      "#include <string>",
+      "#include <vector>"
+     ]
+    },
+    {
+     "line": 20,
+     "remove": 0,
+     "insert": [
+      "#include \"core/savestate_hooks.h\""
+     ]
+    },
+    {
+     "line": 33,
+     "remove": 0,
+     "insert": [
+      "void nvhost_as_gpu::RegisterSaveState() {",
+      "    // Save states: the game's view of graphics memory (which address shows which handle) travels",
+      "    // with a state file and is rebuilt when the file is loaded.",
+      "    Core::SaveStateHooks::Register(",
+      "        \"as_gpu\", this,",
+      "        [this](Core::SaveStateHooks::Writer& w) {",
+      "            std::scoped_lock lock(mutex);",
+      "            const bool ready = vm.initialised && gmmu && vm.big_page_allocator &&",
+      "                               vm.small_page_allocator;",
+      "            w.Pod(static_cast<u8>(ready ? 1 : 0));",
+      "            if (!ready) {",
+      "                return;",
+      "            }",
+      "            w.Pod(vm.big_page_size);",
+      "            w.Pod(vm.big_page_size_bits);",
+      "            w.Pod(vm.va_range_start);",
+      "            w.Pod(vm.va_range_split);",
+      "            w.Pod(vm.va_range_end);",
+      "            vm.big_page_allocator->SaveState(w);",
+      "            vm.small_page_allocator->SaveState(w);",
+      "            w.Pod(static_cast<u32>(allocation_map.size()));",
+      "            for (const auto& [key, a] : allocation_map) {",
+      "                w.Pod(key);",
+      "                w.Pod(a.size);",
+      "                w.Pod(a.page_size);",
+      "                w.Pod(static_cast<u8>(a.sparse ? 1 : 0));",
+      "                w.Pod(static_cast<u8>(a.big_pages ? 1 : 0));",
+      "                w.Pod(static_cast<u32>(a.mappings.size()));",
+      "                for (const u64 m : a.mappings) {",
+      "                    w.Pod(m);",
+      "                }",
+      "            }",
+      "            w.Pod(static_cast<u32>(mapping_map.size()));",
+      "            for (const auto& [key, m] : mapping_map) {",
+      "                w.Pod(key);",
+      "                w.Pod(static_cast<u32>(m.handle));",
+      "                w.Pod(m.offset);",
+      "                w.Pod(m.size);",
+      "                w.Pod(static_cast<u8>(m.fixed ? 1 : 0));",
+      "                w.Pod(static_cast<u8>(m.big_page ? 1 : 0));",
+      "                w.Pod(static_cast<u8>(m.sparse_alloc ? 1 : 0));",
+      "                const u64 base = static_cast<u64>(nvmap.GetHandleAddress(m.handle));",
+      "                w.Pod(static_cast<u64>(m.ptr) - base);",
+      "            }",
+      "            w.Pod(static_cast<u32>(map_buffer_offsets.size()));",
+      "            for (const auto offset : map_buffer_offsets) {",
+      "                w.Pod(static_cast<s64>(offset));",
+      "            }",
+      "            const std::vector<SaveStatePiece> pieces = SaveStateBuildPieces();",
+      "            w.Pod(static_cast<u32>(pieces.size()));",
+      "            for (const auto& piece : pieces) {",
+      "                w.Pod(piece.gpu_addr);",
+      "                w.Pod(piece.size);",
+      "                w.Pod(piece.offset);",
+      "                w.Pod(piece.handle);",
+      "                w.Pod(piece.kind);",
+      "                w.Pod(piece.type);",
+      "                w.Pod(piece.big);",
+      "            }",
+      "        },",
+      "        [this](Core::SaveStateHooks::Reader& r) {",
+      "            std::scoped_lock lock(mutex);",
+      "            const bool ready = r.Pod<u8>() != 0;",
+      "            if (!ready || !r.ok || !vm.initialised || !gmmu || !vm.big_page_allocator ||",
+      "                !vm.small_page_allocator) {",
+      "                return;",
+      "            }",
+      "            vm.big_page_size = r.Pod<u32>();",
+      "            vm.big_page_size_bits = r.Pod<u32>();",
+      "            vm.va_range_start = r.Pod<u64>();",
+      "            vm.va_range_split = r.Pod<u64>();",
+      "            vm.va_range_end = r.Pod<u64>();",
+      "            vm.big_page_allocator->LoadState(r);",
+      "            vm.small_page_allocator->LoadState(r);",
+      "            if (!r.ok) {",
+      "                return;",
+      "            }",
+      "            allocation_map.clear();",
+      "            const u32 alloc_count = r.Pod<u32>();",
+      "            for (u32 n = 0; n < alloc_count && r.ok; ++n) {",
+      "                const u64 key = r.Pod<u64>();",
+      "                Allocation a{};",
+      "                a.size = r.Pod<u64>();",
+      "                a.page_size = r.Pod<u32>();",
+      "                a.sparse = r.Pod<u8>() != 0;",
+      "                a.big_pages = r.Pod<u8>() != 0;",
+      "                const u32 mappings = r.Pod<u32>();",
+      "                for (u32 k = 0; k < mappings && r.ok; ++k) {",
+      "                    a.mappings.push_back(r.Pod<u64>());",
+      "                }",
+      "                allocation_map.insert_or_assign(key, std::move(a));",
+      "            }",
+      "            mapping_map.clear();",
+      "            const u32 map_count = r.Pod<u32>();",
+      "            for (u32 n = 0; n < map_count && r.ok; ++n) {",
+      "                const u64 key = r.Pod<u64>();",
+      "                const u32 handle = r.Pod<u32>();",
+      "                const u64 offset = r.Pod<u64>();",
+      "                const u64 size = r.Pod<u64>();",
+      "                const bool fixed = r.Pod<u8>() != 0;",
+      "                const bool big_page = r.Pod<u8>() != 0;",
+      "                const bool sparse_alloc = r.Pod<u8>() != 0;",
+      "                const u64 rel = r.Pod<u64>();",
+      "                const u64 base = static_cast<u64>(nvmap.GetHandleAddress(handle));",
+      "                mapping_map.insert_or_assign(",
+      "                    key, Mapping(handle, static_cast<DAddr>(base + rel), offset, size, fixed,",
+      "                                 big_page, sparse_alloc));",
+      "            }",
+      "            map_buffer_offsets.clear();",
+      "            const u32 offset_count = r.Pod<u32>();",
+      "            for (u32 n = 0; n < offset_count && r.ok; ++n) {",
+      "                map_buffer_offsets.insert(r.Pod<s64>());",
+      "            }",
+      "            if (!r.ok) {",
+      "                return;",
+      "            }",
+      "            // Only the differences between what is mapped now and what the state had are",
+      "            // applied, so a load inside the same run leaves the graphics memory map alone.",
+      "            const u32 piece_count = r.Pod<u32>();",
+      "            std::vector<SaveStatePiece> wanted;",
+      "            for (u32 n = 0; n < piece_count && r.ok; ++n) {",
+      "                SaveStatePiece p{};",
+      "                p.gpu_addr = r.Pod<u64>();",
+      "                p.size = r.Pod<u64>();",
+      "                p.offset = r.Pod<u64>();",
+      "                p.handle = r.Pod<u32>();",
+      "                p.kind = r.Pod<u32>();",
+      "                p.type = r.Pod<u8>();",
+      "                p.big = r.Pod<u8>();",
+      "                wanted.push_back(p);",
+      "            }",
+      "            if (!r.ok) {",
+      "                return;",
+      "            }",
+      "            const std::vector<SaveStatePiece> current = SaveStateBuildPieces();",
+      "            const auto same = [](const SaveStatePiece& a, const SaveStatePiece& b) {",
+      "                return a.gpu_addr == b.gpu_addr && a.size == b.size && a.offset == b.offset &&",
+      "                       a.handle == b.handle && a.kind == b.kind && a.type == b.type &&",
+      "                       a.big == b.big;",
+      "            };",
+      "            using Key = std::pair<u64, u8>;",
+      "            std::map<Key, const SaveStatePiece*> current_index;",
+      "            std::map<Key, const SaveStatePiece*> wanted_index;",
+      "            for (const auto& p : current) {",
+      "                current_index.emplace(Key{p.gpu_addr, p.big}, std::addressof(p));",
+      "            }",
+      "            for (const auto& p : wanted) {",
+      "                wanted_index.emplace(Key{p.gpu_addr, p.big}, std::addressof(p));",
+      "            }",
+      "            const auto in_index = [&same](const std::map<Key, const SaveStatePiece*>& index,",
+      "                                          const SaveStatePiece& p) {",
+      "                const auto it = index.find(Key{p.gpu_addr, p.big});",
+      "                return it != index.end() && same(*it->second, p);",
+      "            };",
+      "            std::size_t unmapped = 0;",
+      "            std::size_t mapped = 0;",
+      "            // Unmap clears big and small pages alike, so it can also wipe a neighbouring piece",
+      "            // that was already right; remember what was cleared and map those pieces again.",
+      "            std::vector<std::pair<u64, u64>> cleared;",
+      "            for (const auto& p : current) {",
+      "                if (!in_index(wanted_index, p)) {",
+      "                    gmmu->Unmap(p.gpu_addr, p.size);",
+      "                    cleared.emplace_back(p.gpu_addr, p.gpu_addr + p.size);",
+      "                    ++unmapped;",
+      "                }",
+      "            }",
+      "            const auto was_cleared = [&cleared](const SaveStatePiece& p) {",
+      "                return std::any_of(cleared.begin(), cleared.end(), [&p](const auto& range) {",
+      "                    return p.gpu_addr < range.second && range.first < p.gpu_addr + p.size;",
+      "                });",
+      "            };",
+      "            std::size_t missing = 0;",
+      "            for (const auto& p : wanted) {",
+      "                if (in_index(current_index, p) && !was_cleared(p)) {",
+      "                    continue;",
+      "                }",
+      "                if (p.type == 1) {",
+      "                    gmmu->MapSparse(p.gpu_addr, p.size, p.big != 0);",
+      "                    ++mapped;",
+      "                } else if (p.type == 2) {",
+      "                    u64 dev = p.offset;",
+      "                    if (p.handle != 0) {",
+      "                        const u64 base = static_cast<u64>(nvmap.GetHandleAddress(p.handle));",
+      "                        if (base == 0) {",
+      "                            ++missing;",
+      "                            continue;",
+      "                        }",
+      "                        dev = base + p.offset;",
+      "                    }",
+      "                    gmmu->Map(p.gpu_addr, static_cast<DAddr>(dev), p.size,",
+      "                              static_cast<Tegra::PTEKind>(p.kind), p.big != 0);",
+      "                    ++mapped;",
+      "                }",
+      "            }",
+      "            Core::SaveStateHooks::Note(\"graphics map: \" + std::to_string(unmapped) +",
+      "                                       \" removed, \" + std::to_string(mapped) + \" set\" +",
+      "                                       (missing != 0 ? \", \" + std::to_string(missing) +",
+      "                                                           \" without memory\"",
+      "                                                     : std::string{}));",
+      "        });",
+      "}",
+      ""
+     ]
+    },
+    {
+     "line": 35,
+     "remove": 0,
+     "insert": [
+      "std::vector<nvhost_as_gpu::SaveStatePiece> nvhost_as_gpu::SaveStateBuildPieces() {",
+      "    std::vector<Tegra::MemoryManager::SaveStateRun> runs;",
+      "    gmmu->SaveStateExport(runs);",
+      "    // Describe every mapped piece by handle, as device addresses change between runs.",
+      "    std::vector<SaveStatePiece> pieces;",
+      "    for (const auto& run : runs) {",
+      "        if (run.type != 2) {",
+      "            pieces.push_back(SaveStatePiece{run.gpu_addr, run.size, 0, 0, run.kind, run.type,",
+      "                                   run.big});",
+      "            continue;",
+      "        }",
+      "        u64 done = 0;",
+      "        while (done < run.size) {",
+      "            u32 id = 0;",
+      "            u64 offset = 0;",
+      "            u64 remaining = 0;",
+      "            u64 part = run.size - done;",
+      "            if (nvmap.SaveStateFindHandle(static_cast<DAddr>(run.dev_addr + done), id,",
+      "                                          offset, remaining)) {",
+      "                part = (std::min)(part, remaining);",
+      "                const u64 unit = run.big ? vm.big_page_size : VM::YUZU_PAGESIZE;",
+      "                if (part < unit) {",
+      "                    part = unit;",
+      "                }",
+      "            } else {",
+      "                id = 0;",
+      "                offset = run.dev_addr + done;",
+      "            }",
+      "            pieces.push_back(SaveStatePiece{run.gpu_addr + done, part, offset, id, run.kind,",
+      "                                   run.type, run.big});",
+      "            done += part;",
+      "        }",
+      "    }",
+      "    return pieces;",
+      "}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/service/nvdrv/devices/nvhost_as_gpu.h",
+   "sha256_before": "fea59a9a190f052a031728408fa0cc53a44b357b50f3823bb6d5ba9f4a7da495",
+   "sha256_after": "daea16c33fe8dbc3be9d3a9048f7510a62d4ce137d8bcea0e9ae3a0c8611ba6b",
+   "ops": [
+    {
+     "line": 26,
+     "remove": 0,
+     "insert": [
+      "#include \"core/savestate_hooks.h\""
+     ]
+    },
+    {
+     "line": 162,
+     "remove": 0,
+     "insert": [
+      "    /// Save states: every mapped piece of the GPU address space, described by nvmap handle.",
+      "    struct SaveStatePiece {",
+      "        u64 gpu_addr;",
+      "        u64 size;",
+      "        u64 offset;",
+      "        u32 handle;",
+      "        u32 kind;",
+      "        u8 type;",
+      "        u8 big;",
+      "    };",
+      "    std::vector<SaveStatePiece> SaveStateBuildPieces();",
+      ""
+     ]
+    },
+    {
+     "line": 223,
+     "remove": 0,
+     "insert": [
+      "",
+      "    void RegisterSaveState();",
+      "    Core::SaveStateHooks::Registration save_state_registration{this, [this] { RegisterSaveState(); }};"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/service/nvdrv/devices/nvhost_ctrl.cpp",
+   "sha256_before": "2ad64801bb0d9ea6815a85c19478a017aad0b9b36e5c7f9a937af7cb16d0a614",
+   "sha256_after": "627f9556b176f926548e9797c95be0d1d5ce60c368d8cfd52b8f6e5edc80a81c",
+   "ops": [
+    {
+     "line": 8,
+     "remove": 0,
+     "insert": [
+      "#include <string>"
+     ]
+    },
+    {
+     "line": 18,
+     "remove": 0,
+     "insert": [
+      "#include \"core/hle/kernel/k_process.h\""
+     ]
+    },
+    {
+     "line": 21,
+     "remove": 0,
+     "insert": [
+      "#include \"core/savestate_hooks.h\""
+     ]
+    },
+    {
+     "line": 32,
+     "remove": 0,
+     "insert": [
+      "void nvhost_ctrl::RegisterSaveState() {",
+      "    // Save states: the game holds handles to the events it registered here, so the table of",
+      "    // registered events travels with a state file.",
+      "    Core::SaveStateHooks::Register(",
+      "        \"nvctrl_events\", this,",
+      "        [this](Core::SaveStateHooks::Writer& w) {",
+      "            auto lock = NvEventsLock();",
+      "            w.Pod(static_cast<u32>(MaxNvEvents));",
+      "            w.Pod(events_mask);",
+      "            for (const auto& event : events) {",
+      "                w.Pod(static_cast<u8>(event.registered ? 1 : 0));",
+      "                w.Pod(static_cast<u64>(reinterpret_cast<uintptr_t>(event.kevent)));",
+      "                w.Pod(event.assigned_syncpt);",
+      "                w.Pod(event.assigned_value);",
+      "            }",
+      "        },",
+      "        [this](Core::SaveStateHooks::Reader& r) {",
+      "            auto lock = NvEventsLock();",
+      "            const u32 count = r.Pod<u32>();",
+      "            const u64 mask = r.Pod<u64>();",
+      "            if (!r.ok || count != MaxNvEvents) {",
+      "                r.ok = false;",
+      "                return;",
+      "            }",
+      "            std::size_t changed = 0;",
+      "            for (auto& event : events) {",
+      "                const bool registered = r.Pod<u8>() != 0;",
+      "                auto* const kevent =",
+      "                    reinterpret_cast<Kernel::KEvent*>(static_cast<uintptr_t>(r.Pod<u64>()));",
+      "                const u32 assigned_syncpt = r.Pod<u32>();",
+      "                const u32 assigned_value = r.Pod<u32>();",
+      "                if (!r.ok) {",
+      "                    return;",
+      "                }",
+      "                if (event.registered != registered || event.kevent != kevent) {",
+      "                    ++changed;",
+      "                }",
+      "                event.registered = registered;",
+      "                event.kevent = registered ? kevent : nullptr;",
+      "                event.status.store(EventState::Available);",
+      "                event.fails = 0;",
+      "                event.assigned_syncpt = assigned_syncpt;",
+      "                event.assigned_value = assigned_value;",
+      "                event.wait_handle = {};",
+      "            }",
+      "            events_mask = mask;",
+      "            // Whatever the game was waiting for through these events counts as finished.",
+      "            for (auto& event : events) {",
+      "                if (event.registered && event.kevent != nullptr) {",
+      "                    event.kevent->Signal();",
+      "                }",
+      "            }",
+      "            if (changed != 0) {",
+      "                Core::SaveStateHooks::Note(std::to_string(changed) + \" driver events re-pointed\");",
+      "            }",
+      "        });",
+      "}",
+      ""
+     ]
+    },
+    {
+     "line": 33,
+     "remove": 0,
+     "insert": [
+      "    Core::SaveStateHooks::Unregister(this);"
+     ]
+    },
+    {
+     "line": 190,
+     "remove": 0,
+     "insert": [
+      "    // Loading a state signals every registered event to finish old waits.",
+      "    // Dread reuses those slots when it starts a movie. A leftover signal can",
+      "    // release a new video fence before the decoder has read the first frame.",
+      "    if (event.status.load(std::memory_order_acquire) == EventState::Available &&",
+      "        event.kevent && system.GetNVDECActive() &&",
+      "        Core::SaveStateHooks::g_load_epoch.load(std::memory_order_acquire) != 0) {",
+      "        constexpr u64 DreadProgramId = 0x010093801237C000ULL;",
+      "        if (const auto* process = system.ApplicationProcess();",
+      "            process && process->GetProgramId() == DreadProgramId) {",
+      "            event.kevent->Clear();",
+      "        }",
+      "    }",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/service/nvdrv/devices/nvhost_ctrl.h",
+   "sha256_before": "e1663126416e4f0b7c00d2735dcbd08be516eabee8a28b65f20aba99adc52979",
+   "sha256_after": "460b1c52bd191b8d5ab5fb56eb87de3b308b7cc501cec7c153a5e72ad0c2cc16",
+   "ops": [
+    {
+     "line": 13,
+     "remove": 0,
+     "insert": [
+      "#include \"core/savestate_hooks.h\""
+     ]
+    },
+    {
+     "line": 201,
+     "remove": 0,
+     "insert": [
+      "",
+      "    void RegisterSaveState();",
+      "    Core::SaveStateHooks::Registration save_state_registration{this, [this] { RegisterSaveState(); }};"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/service/nvdrv/devices/nvhost_nvdec_common.h",
+   "sha256_before": "d39914f99a9e3e19d5068b457e48daf35d35d4584ae0918a971dc52f1ba4c740",
+   "sha256_after": "ce9f18722c19550e1b796a62e845cb67eeac3bc6f4bc00f62b6e9ca3f2312d07",
+   "ops": [
+    {
+     "line": 127,
+     "remove": 0,
+     "insert": [
+      "",
+      "public:",
+      "    void SaveStateFields(std::array<u32, 4>& fields, bool write_back) override {",
+      "        if (write_back) {",
+      "            channel_syncpoint = fields[0];",
+      "            nvmap_fd = static_cast<s32>(fields[1]);",
+      "            submit_timeout = fields[2];",
+      "        } else {",
+      "            fields[0] = channel_syncpoint;",
+      "            fields[1] = static_cast<u32>(static_cast<s32>(nvmap_fd));",
+      "            fields[2] = submit_timeout;",
+      "        }",
+      "    }",
+      "",
+      "protected:"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/service/nvdrv/nvdrv.cpp",
+   "sha256_before": "ee2611f4bde63bdd63c2f3f480796c0d9aa3a45079c797c2148b7251fe5c9edc",
+   "sha256_after": "abd896a06976d60346c4cb6dc6701eafd532b5f71a40c3cf3a7e5824e3a3462c",
+   "ops": [
+    {
+     "line": 5,
+     "remove": 0,
+     "insert": [
+      "#include <array>",
+      "#include <string>",
+      "#include <vector>"
+     ]
+    },
+    {
+     "line": 23,
+     "remove": 0,
+     "insert": [
+      "#include \"core/savestate_hooks.h\"",
+      "#include \"video_core/host1x/host1x.h\""
+     ]
+    },
+    {
+     "line": 106,
+     "remove": 0,
+     "insert": [
+      "",
+      "    // Save states: the game refers to its graphics devices by file descriptor number, so the",
+      "    // table of open descriptors travels with a state file. Devices the state has but this run",
+      "    // does not (video decoders, mostly) are opened again under the same number; ones only this",
+      "    // run has are closed.",
+      "    Core::SaveStateHooks::Register(",
+      "        \"nvdrv_fds\", this,",
+      "        [this, &system](Core::SaveStateHooks::Writer& w) {",
+      "            w.Pod(static_cast<s32>(next_fd));",
+      "            w.Pod(static_cast<u32>(open_files.size()));",
+      "            for (auto& entry : open_files) {",
+      "                const DeviceFD fd = entry.first;",
+      "                const auto name_it = fd_names.find(fd);",
+      "                const std::string name = name_it != fd_names.end() ? name_it->second : \"\";",
+      "                std::array<u32, 4> fields{};",
+      "                entry.second->SaveStateFields(fields, false);",
+      "                w.Pod(static_cast<s32>(fd));",
+      "                w.Pod(static_cast<u32>(name.size()));",
+      "                w.data.insert(w.data.end(), name.begin(), name.end());",
+      "                w.Pod(fields);",
+      "                std::vector<u8> regs;",
+      "                system.Host1x().SaveStateDevice(fd, regs);",
+      "                w.Pod(static_cast<u32>(regs.size()));",
+      "                w.data.insert(w.data.end(), regs.begin(), regs.end());",
+      "            }",
+      "        },",
+      "        [this, &system](Core::SaveStateHooks::Reader& r) {",
+      "            struct Saved {",
+      "                std::string name;",
+      "                std::array<u32, 4> fields{};",
+      "                std::vector<u8> regs;",
+      "            };",
+      "            const s32 saved_next = r.Pod<s32>();",
+      "            const u32 count = r.Pod<u32>();",
+      "            if (!r.ok || count > 4096) {",
+      "                r.ok = false;",
+      "                return;",
+      "            }",
+      "            ankerl::unordered_dense::map<DeviceFD, Saved> saved;",
+      "            for (u32 n = 0; n < count; ++n) {",
+      "                const DeviceFD fd = r.Pod<s32>();",
+      "                const u32 len = r.Pod<u32>();",
+      "                if (!r.ok || len > 256 || r.pos + len > r.data.size()) {",
+      "                    r.ok = false;",
+      "                    return;",
+      "                }",
+      "                Saved e;",
+      "                e.name.assign(reinterpret_cast<const char*>(r.data.data() + r.pos), len);",
+      "                r.pos += len;",
+      "                e.fields = r.Pod<std::array<u32, 4>>();",
+      "                const u32 regs_size = r.Pod<u32>();",
+      "                if (!r.ok || regs_size > (1U << 20) || r.pos + regs_size > r.data.size()) {",
+      "                    r.ok = false;",
+      "                    return;",
+      "                }",
+      "                e.regs.assign(r.data.data() + r.pos, r.data.data() + r.pos + regs_size);",
+      "                r.pos += regs_size;",
+      "                saved.emplace(fd, std::move(e));",
+      "            }",
+      "            if (!r.ok) {",
+      "                return;",
+      "            }",
+      "            const auto is_video = [](const std::string& name) {",
+      "                return name.find(\"nvdec\") != std::string::npos ||",
+      "                       name.find(\"vic\") != std::string::npos ||",
+      "                       name.find(\"nvjpg\") != std::string::npos;",
+      "            };",
+      "            // Close what the state does not have, and video devices in any case (their decoder",
+      "            // belongs to a different stream).",
+      "            std::vector<DeviceFD> to_close;",
+      "            for (auto& entry : open_files) {",
+      "                const auto name_it = fd_names.find(entry.first);",
+      "                const std::string name = name_it != fd_names.end() ? name_it->second : \"\";",
+      "                const auto it = saved.find(entry.first);",
+      "                if (it == saved.end() || it->second.name != name || is_video(name)) {",
+      "                    to_close.push_back(entry.first);",
+      "                }",
+      "            }",
+      "            for (const DeviceFD fd : to_close) {",
+      "                Close(fd);",
+      "                fd_names.erase(fd);",
+      "            }",
+      "            std::size_t opened = 0;",
+      "            std::size_t missing = 0;",
+      "            for (auto& [fd, e] : saved) {",
+      "                if (open_files.find(fd) != open_files.end()) {",
+      "                    continue;",
+      "                }",
+      "                const auto builder = builders.find(e.name);",
+      "                if (builder == builders.end() || !is_video(e.name)) {",
+      "                    // Only video devices can be brought back from nothing.",
+      "                    ++missing;",
+      "                    continue;",
+      "                }",
+      "                auto device = builder->second(fd)->second;",
+      "                device->SaveStateFields(e.fields, true);",
+      "                fd_names[fd] = e.name;",
+      "                device->OnOpen(last_session_id, fd);",
+      "                if (!e.regs.empty()) {",
+      "                    system.Host1x().LoadStateDevice(fd, e.regs.data(), e.regs.size());",
+      "                }",
+      "                ++opened;",
+      "            }",
+      "            next_fd = saved_next;",
+      "            if (!to_close.empty() || opened != 0 || missing != 0) {",
+      "                std::string note = \"devices: \" + std::to_string(to_close.size()) + \" closed, \" +",
+      "                                   std::to_string(opened) + \" reopened\";",
+      "                if (missing != 0) {",
+      "                    note += \", \" + std::to_string(missing) + \" could not be restored\";",
+      "                }",
+      "                Core::SaveStateHooks::Note(note);",
+      "            }",
+      "        });"
+     ]
+    },
+    {
+     "line": 134,
+     "remove": 0,
+     "insert": [
+      "    fd_names[fd] = device_name;",
+      "    last_session_id = session_id;"
+     ]
+    },
+    {
+     "line": 207,
+     "remove": 0,
+     "insert": [
+      "    fd_names.erase(fd);"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/service/nvdrv/nvdrv.h",
+   "sha256_before": "5fc5d6c8eb0890ee4f03d057b6b082dee6536ffc03ff4f32828d7e6db7dde9a9",
+   "sha256_after": "21fe7d4f827f5357d6edac2c76ba928c46d4074c46834ba966ff609dff88fa7a",
+   "ops": [
+    {
+     "line": 22,
+     "remove": 0,
+     "insert": [
+      "#include \"core/savestate_hooks.h\""
+     ]
+    },
+    {
+     "line": 106,
+     "remove": 0,
+     "insert": [
+      "    /// Save states: which device node each open file descriptor belongs to.",
+      "    ankerl::unordered_dense::map<DeviceFD, std::string> fd_names;",
+      "    NvCore::SessionId last_session_id{};",
+      ""
+     ]
+    },
+    {
+     "line": 115,
+     "remove": 0,
+     "insert": [
+      "",
+      "    Core::SaveStateHooks::Registration save_state_registration{this};"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/service/nvnflinger/buffer_queue_core.cpp",
+   "sha256_before": "030e0879eb4e0d5ea4329c887567e75b2d69abe53169562a0f0d6ebbffeb4909",
+   "sha256_after": "5132b112ba639901f5da1c9f4c16deba31dd76dfa58b727bba71f2ae9184fa8b",
+   "ops": [
+    {
+     "line": 13,
+     "remove": 0,
+     "insert": [
+      "#include \"core/savestate_hooks.h\""
+     ]
+    },
+    {
+     "line": 18,
+     "remove": 0,
+     "insert": [
+      "void BufferQueueCore::RegisterSaveState() {",
+      "    // Save states: the game remembers which buffers it holds, so a state file carries the",
+      "    // ownership of every slot.",
+      "    Core::SaveStateHooks::Register(",
+      "        \"bufferqueue\", this,",
+      "        [this](Core::SaveStateHooks::Writer& w) {",
+      "            std::scoped_lock lk{mutex};",
+      "            w.Pod(static_cast<u32>(slots.size()));",
+      "            for (const auto& slot : slots) {",
+      "                w.Pod(static_cast<u32>(slot.buffer_state));",
+      "                w.Pod(static_cast<u8>(slot.request_buffer_called ? 1 : 0));",
+      "                w.Pod(slot.frame_number);",
+      "                w.Pod(static_cast<u8>(slot.graphic_buffer ? 1 : 0));",
+      "            }",
+      "            w.Pod(frame_counter);",
+      "            w.Pod(static_cast<u8>(buffer_has_been_queued ? 1 : 0));",
+      "        },",
+      "        [this](Core::SaveStateHooks::Reader& r) {",
+      "            std::scoped_lock lk{mutex};",
+      "            const u32 count = r.Pod<u32>();",
+      "            for (u32 n = 0; n < count && r.ok; ++n) {",
+      "                const auto state = static_cast<BufferState>(r.Pod<u32>());",
+      "                const bool requested = r.Pod<u8>() != 0;",
+      "                const u64 frame = r.Pod<u64>();",
+      "                r.Pod<u8>();",
+      "                if (n >= slots.size()) {",
+      "                    continue;",
+      "                }",
+      "                auto& slot = slots[n];",
+      "                // Buffers that were on their way to the screen are simply returned to the game.",
+      "                slot.buffer_state =",
+      "                    state == BufferState::Dequeued ? BufferState::Dequeued : BufferState::Free;",
+      "                slot.request_buffer_called = requested;",
+      "                slot.frame_number = frame;",
+      "                slot.acquire_called = false;",
+      "            }",
+      "            frame_counter = r.Pod<u64>();",
+      "            buffer_has_been_queued = r.Pod<u8>() != 0;",
+      "            queue.clear();",
+      "            dequeue_possible.store(true);",
+      "            dequeue_condition.notify_all();",
+      "        });",
+      "}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/hle/service/nvnflinger/buffer_queue_core.h",
+   "sha256_before": "b4b0b2052ef3846674e3def53af26462678d8863eb66252890708fc5e5d8c2b3",
+   "sha256_after": "ffc96427cb85dbb5653e9af3d14ab486e27ea483c6ce602d473944e3b54dc755",
+   "ops": [
+    {
+     "line": 28,
+     "remove": 0,
+     "insert": [
+      "#include \"core/savestate_hooks.h\""
+     ]
+    },
+    {
+     "line": 98,
+     "remove": 0,
+     "insert": [
+      "",
+      "    void RegisterSaveState();",
+      "    Core::SaveStateHooks::Registration save_state_registration{this, [this] { RegisterSaveState(); }};"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/core/memory.cpp",
+   "sha256_before": "5a2153ab0115cc57de4182c4a0197ba219d9d5ce8e37793f81eac47c81328d0c",
+   "sha256_after": "ce28d6b40c28c077d8a86a5e0443099ee3ed464bc6dc488b0a577d8756aa4810",
+   "ops": [
+    {
+     "line": 32,
+     "remove": 0,
+     "insert": [
+      "#include \"core/savestate_hooks.h\""
+     ]
+    },
+    {
+     "line": 238,
+     "remove": 0,
+     "insert": [
+      "        const auto* const pt = current_page_table;",
+      "        if (Core::SaveStateHooks::g_restoring_ram.load(std::memory_order_acquire) ||",
+      "            pt == nullptr || pt->entries.data() == nullptr) {",
+      "            on_unmapped(0, size, addr);",
+      "            return false;",
+      "        }"
+     ]
+    },
+    {
+     "line": 249,
+     "remove": 1,
+     "insert": [
+      "            const auto* const entries = pt->entries.data();",
+      "            if (Core::SaveStateHooks::g_restoring_ram.load(std::memory_order_acquire) ||",
+      "                entries == nullptr || page_index >= pt->entries.size()) {",
+      "                on_unmapped(offset, copy_amount, current_vaddr);",
+      "                return false;",
+      "            }",
+      "            const auto [pointer, type] = entries[page_index].ptr.PointerType();"
+     ]
+    },
+    {
+     "line": 299,
+     "remove": 0,
+     "insert": [
+      "    /// Save states: false while a load has the page table taken away, or outside the address space.",
+      "    [[nodiscard]] bool CanReadPageTable(const VAddr addr, const std::size_t size) const noexcept {",
+      "        const auto* const pt = current_page_table;",
+      "        return !Core::SaveStateHooks::g_restoring_ram.load(std::memory_order_acquire) &&",
+      "               pt != nullptr && pt->entries.data() != nullptr &&",
+      "               AddressSpaceContains(*pt, addr, size);",
+      "    }",
+      ""
+     ]
+    },
+    {
+     "line": 300,
+     "remove": 0,
+     "insert": [
+      "        if (!CanReadPageTable(addr, size)) {",
+      "            return nullptr;",
+      "        }"
+     ]
+    },
+    {
+     "line": 303,
+     "remove": 0,
+     "insert": [
+      "        if (!CanReadPageTable(addr, size)) {",
+      "            return nullptr;",
+      "        }"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/hid_core/resources/applet_resource.cpp",
+   "sha256_before": "263abd8cd86c196690a65dc360fcde18a8fdbd2a14d5c68ce8793eda4540e719",
+   "sha256_after": "3b77396104c04ff7e161f51e97c36292ca6e25dd1baed0d3b08c593b68636bed",
+   "ops": [
+    {
+     "line": 11,
+     "remove": 0,
+     "insert": [
+      "#include \"core/savestate_hooks.h\""
+     ]
+    },
+    {
+     "line": 17,
+     "remove": 0,
+     "insert": [
+      "void AppletResource::RegisterSaveState() {",
+      "    Core::SaveStateHooks::RegisterPost(this, [this] {",
+      "        for (auto& aruid_data : data) {",
+      "            Core::SaveStateHooks::Relocate(aruid_data.shared_memory_format);",
+      "        }",
+      "    });",
+      "}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/hid_core/resources/applet_resource.h",
+   "sha256_before": "3e4def0bfe796dea614176e3cb636a4241024ce8d98c63ab37aadb3563bfc3db",
+   "sha256_after": "685e334e7c6aaaf41f0f59ac59b2b628c37a56c469ae086c3ccb2ebf65c8b718",
+   "ops": [
+    {
+     "line": 16,
+     "remove": 0,
+     "insert": [
+      "#include \"core/savestate_hooks.h\""
+     ]
+    },
+    {
+     "line": 129,
+     "remove": 0,
+     "insert": [
+      "",
+      "    void RegisterSaveState();",
+      "    Core::SaveStateHooks::Registration save_state_registration{this, [this] { RegisterSaveState(); }};"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/hid_core/resources/npad/npad.cpp",
+   "sha256_before": "d56e0a0b701bc037fa2303c3ea951094fa9ec6ca30b63e8f7ebe25e662a1a163",
+   "sha256_after": "94450f8845f2648663162fe96f34c8d8eda62ced77f4595cf2b3a7500628aa4f",
+   "ops": [
+    {
+     "line": 12,
+     "remove": 0,
+     "insert": [
+      "#include \"core/savestate_hooks.h\""
+     ]
+    },
+    {
+     "line": 33,
+     "remove": 0,
+     "insert": [
+      "    Core::SaveStateHooks::RegisterPost(this, [this] {",
+      "        for (auto& per_aruid : controller_data) {",
+      "            for (auto& controller : per_aruid) {",
+      "                Core::SaveStateHooks::Relocate(controller.shared_memory);",
+      "            }",
+      "        }",
+      "    });"
+     ]
+    },
+    {
+     "line": 52,
+     "remove": 0,
+     "insert": [
+      "    Core::SaveStateHooks::Unregister(this);"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/hid_core/resources/shared_memory_holder.cpp",
+   "sha256_before": "52d0999666f3fb8d26b97deb3a0c44efe8a62f10316f50499732f6810f7a4215",
+   "sha256_after": "5a57fee195d29dd6a0d21a571f6dfa7feb8bc67c436ad8d9ce0bc1a5a3ec62f2",
+   "ops": [
+    {
+     "line": 9,
+     "remove": 0,
+     "insert": [
+      "#include <string>",
+      "",
+      "#include \"core/savestate_hooks.h\""
+     ]
+    },
+    {
+     "line": 31,
+     "remove": 0,
+     "insert": [
+      "    // Save states: remember where the controller data lives so a load can tell if it moved.",
+      "    Core::SaveStateHooks::Register(",
+      "        \"hid_shmem\", this,",
+      "        [this](Core::SaveStateHooks::Writer& w) {",
+      "            w.Pod(static_cast<u64>(reinterpret_cast<uintptr_t>(address)));",
+      "        },",
+      "        [this](Core::SaveStateHooks::Reader& r) {",
+      "            const u64 saved = r.Pod<u64>();",
+      "            const u64 now = static_cast<u64>(reinterpret_cast<uintptr_t>(address));",
+      "            if (r.ok && saved != 0 && now != 0 && saved != now) {",
+      "                // The game's view of this memory is where the saved run had it.",
+      "                Core::SaveStateHooks::AddRelocation(now, saved, sizeof(SharedMemoryFormat));",
+      "                address = reinterpret_cast<SharedMemoryFormat*>(static_cast<uintptr_t>(saved));",
+      "                Core::SaveStateHooks::Note(\"controller memory re-pointed\");",
+      "            }",
+      "        });"
+     ]
+    },
+    {
+     "line": 35,
+     "remove": 0,
+     "insert": [
+      "    Core::SaveStateHooks::Unregister(this);"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/qt_common/config/uisettings.cpp",
+   "sha256_before": "b63a83263864a26d02ab4f3f4479461454fd9d6c727e14bf897f467fa150d4f7",
+   "sha256_after": "a101e31209fef6a56e17e2c47a19ac390f5b4bc22efc6eb56a301edf4fbee3dc",
+   "ops": [
+    {
+     "line": 55,
+     "remove": 1,
+     "insert": [
+      "    {\"Stop Emulation\", \"Main Window\", {\"Ctrl+Shift+F5\", \"L+Plus+Minus\", Qt::WindowShortcut, false}},"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/video_core/cdma_pusher.h",
+   "sha256_before": "083c3e781038b4e162561aa3547919a40296e6c6806184dd92b588768b720bd4",
+   "sha256_after": "901799181818a6526f254f8251104cfbd9fd80a643c0ee9a7f94903f3a718493",
+   "ops": [
+    {
+     "line": 112,
+     "remove": 0,
+     "insert": [
+      "    /// Save states: the device registers (set up once at the start of a stream).",
+      "    virtual void SaveStateRegs(std::vector<u8>& out) const {",
+      "        (void)out;",
+      "    }",
+      "    virtual void LoadStateRegs(const u8* data, std::size_t size) {",
+      "        (void)data;",
+      "        (void)size;",
+      "    }",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/video_core/dma_pusher.cpp",
+   "sha256_before": "a58293f66365e54aa2c2d4443cd366f845b01a2aaf9719711294838bad2049c0",
+   "sha256_after": "3fe9425303f70b823bc3bee1ecb0d68ca8606114bc3249ae86ac22dc5be0db96",
+   "ops": [
+    {
+     "line": 183,
+     "remove": 0,
+     "insert": [
+      "        // Possible right after a save state load: the game bound this subchannel in the run that",
+      "        // made the state. Bind it the standard way instead of crashing.",
+      "        if (const u32 id = dma_state.subchannel; subchannels[id] == nullptr) {",
+      "            puller.BindDefaultEngine(id);",
+      "            if (subchannels[id] == nullptr) {",
+      "                return;",
+      "            }",
+      "        }"
+     ]
+    },
+    {
+     "line": 198,
+     "remove": 0,
+     "insert": [
+      "        // Possible right after a save state load: the game bound this subchannel in the run that",
+      "        // made the state. Bind it the standard way instead of crashing.",
+      "        if (const u32 id = dma_state.subchannel; subchannels[id] == nullptr) {",
+      "            puller.BindDefaultEngine(id);",
+      "            if (subchannels[id] == nullptr) {",
+      "                return;",
+      "            }",
+      "        }"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/video_core/engines/maxwell_dma.h",
+   "sha256_before": "dfddd15f0239229677a557d66fa988e68cece1e313e0d3fe15ed88df72dccccb",
+   "sha256_after": "d26a809a99330a3c04868e1982eb2c72c329b819e6c2966b3a24b7692b5ee611",
+   "ops": [
+    {
+     "line": 99,
+     "remove": 0,
+     "insert": [
+      "    friend class Puller; // save states read and restore the registers",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/video_core/engines/puller.cpp",
+   "sha256_before": "831734a64a76dd8c7be21507630c672bf021b7fe1222c3705a779de0665bae6a",
+   "sha256_after": "11eb83e2c4723295973ac32c32b5aa66d2952e8d3a62b524315d009a78d1ba79",
+   "ops": [
+    {
+     "line": 7,
+     "remove": 0,
+     "insert": [
+      "#include <array>",
+      "#include <cstring>",
+      ""
+     ]
+    },
+    {
+     "line": 11,
+     "remove": 0,
+     "insert": [
+      "#include \"core/savestate_hooks.h\""
+     ]
+    },
+    {
+     "line": 30,
+     "remove": 0,
+     "insert": [
+      "void Puller::RegisterSaveState() {",
+      "    // Save states: which engine each command subchannel talks to, and the registers of the",
+      "    // smaller engines, travel with a state file (the game set them up long before the save).",
+      "    Core::SaveStateHooks::Register(",
+      "        \"gpu_puller\", this,",
+      "        [this](Core::SaveStateHooks::Writer& w) {",
+      "            const auto raw = [&w](const void* data, std::size_t size) {",
+      "                w.Pod(static_cast<u32>(size));",
+      "                const auto* p = static_cast<const u8*>(data);",
+      "                w.data.insert(w.data.end(), p, p + size);",
+      "            };",
+      "            for (const EngineID id : bound_engines) {",
+      "                w.Pod(static_cast<u32>(id));",
+      "            }",
+      "            raw(std::addressof(regs), sizeof(regs));",
+      "            const bool ready = channel_state.fermi_2d && channel_state.kepler_compute &&",
+      "                               channel_state.maxwell_dma && channel_state.kepler_memory;",
+      "            w.Pod(static_cast<u8>(ready ? 1 : 0));",
+      "            if (ready) {",
+      "                raw(std::addressof(channel_state.fermi_2d->regs),",
+      "                    sizeof(channel_state.fermi_2d->regs));",
+      "                raw(std::addressof(channel_state.kepler_compute->regs),",
+      "                    sizeof(channel_state.kepler_compute->regs));",
+      "                raw(std::addressof(channel_state.maxwell_dma->regs),",
+      "                    sizeof(channel_state.maxwell_dma->regs));",
+      "                raw(std::addressof(channel_state.kepler_memory->regs),",
+      "                    sizeof(channel_state.kepler_memory->regs));",
+      "            }",
+      "        },",
+      "        [this](Core::SaveStateHooks::Reader& r) {",
+      "            const auto raw = [&r](void* data, std::size_t size) {",
+      "                const u32 stored = r.Pod<u32>();",
+      "                if (!r.ok || r.pos + stored > r.data.size()) {",
+      "                    r.ok = false;",
+      "                    return;",
+      "                }",
+      "                if (stored == size) {",
+      "                    std::memcpy(data, r.data.data() + r.pos, size);",
+      "                }",
+      "                r.pos += stored;",
+      "            };",
+      "            std::array<u32, 8> ids{};",
+      "            for (auto& id : ids) {",
+      "                id = r.Pod<u32>();",
+      "            }",
+      "            raw(std::addressof(regs), sizeof(regs));",
+      "            const bool ready = r.Pod<u8>() != 0;",
+      "            const bool have = channel_state.fermi_2d && channel_state.kepler_compute &&",
+      "                              channel_state.maxwell_dma && channel_state.kepler_memory &&",
+      "                              channel_state.maxwell_3d;",
+      "            if (!r.ok || !have) {",
+      "                return;",
+      "            }",
+      "            if (ready) {",
+      "                raw(std::addressof(channel_state.fermi_2d->regs),",
+      "                    sizeof(channel_state.fermi_2d->regs));",
+      "                raw(std::addressof(channel_state.kepler_compute->regs),",
+      "                    sizeof(channel_state.kepler_compute->regs));",
+      "                raw(std::addressof(channel_state.maxwell_dma->regs),",
+      "                    sizeof(channel_state.maxwell_dma->regs));",
+      "                raw(std::addressof(channel_state.kepler_memory->regs),",
+      "                    sizeof(channel_state.kepler_memory->regs));",
+      "            }",
+      "            for (u32 subchannel = 0; subchannel < 8; ++subchannel) {",
+      "                if (ids[subchannel] != 0) {",
+      "                    BindEngine(subchannel, static_cast<EngineID>(ids[subchannel]));",
+      "                }",
+      "            }",
+      "        });",
+      "}",
+      ""
+     ]
+    },
+    {
+     "line": 32,
+     "remove": 0,
+     "insert": [
+      "void Puller::BindEngine(u32 subchannel_id, EngineID engine_id) {",
+      "    ProcessBindMethod(MethodCall{0, static_cast<u32>(engine_id), subchannel_id});",
+      "}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/video_core/engines/puller.h",
+   "sha256_before": "ba251fd8889805ff5563716f6ebe702f11655989b166bee551836e4c39eea84a",
+   "sha256_after": "2fc76714644c6f20f6ded26a76c4bb1af5dbfa14721a3d7b0d33c35ba98c67fb",
+   "ops": [
+    {
+     "line": 15,
+     "remove": 0,
+     "insert": [
+      "#include \"core/savestate_hooks.h\""
+     ]
+    },
+    {
+     "line": 91,
+     "remove": 0,
+     "insert": [
+      "    /// Save states: binds a subchannel that has no engine yet using the standard NVN layout",
+      "    /// (0 = 3D, 1 = compute, 2 = inline-to-memory, 3 = 2D, 4 = copy). Returns false if unknown.",
+      "    bool BindDefaultEngine(u32 subchannel_id) {",
+      "        static constexpr EngineID defaults[] = {EngineID::MAXWELL_B, EngineID::KEPLER_COMPUTE_B,",
+      "                                                EngineID::KEPLER_INLINE_TO_MEMORY_B,",
+      "                                                EngineID::FERMI_TWOD_A, EngineID::MAXWELL_DMA_COPY_A};",
+      "        if (subchannel_id >= std::size(defaults)) {",
+      "            return false;",
+      "        }",
+      "        BindEngine(subchannel_id, defaults[subchannel_id]);",
+      "        return true;",
+      "    }",
+      ""
+     ]
+    },
+    {
+     "line": 143,
+     "remove": 0,
+     "insert": [
+      "    void BindEngine(u32 subchannel_id, EngineID engine_id);"
+     ]
+    },
+    {
+     "line": 152,
+     "remove": 0,
+     "insert": [
+      "    void RegisterSaveState();",
+      "    Core::SaveStateHooks::Registration save_state_registration{this, [this] { RegisterSaveState(); }};",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/video_core/gpu.cpp",
+   "sha256_before": "e813db1b51c6938ef96895ea63a2f2be156f101d2974338546181284b3403f3d",
+   "sha256_after": "16aa3a2c919eb201c574b7b5b122f5a2f2cd823c63e4a628f112f2acc3e12aa9",
+   "ops": [
+    {
+     "line": 132,
+     "remove": 0,
+     "insert": [
+      "    /// Save states: wait until the GPU thread has worked through everything queued so far.",
+      "    bool DrainForSaveState() {",
+      "        // Also settle pending fences and query reports, so nothing refers to cached GPU objects",
+      "        // that a load is about to throw away.",
+      "        const auto settle = [this] {",
+      "            if (rasterizer != nullptr) {",
+      "                rasterizer->FlushCommands();",
+      "                rasterizer->ReleaseFences(true);",
+      "            }",
+      "        };",
+      "        const u64 fence = RequestSyncOperation(settle);",
+      "        gpu_thread.TickGPU();",
+      "        std::unique_lock lck{sync_request_mutex};",
+      "        const auto settled = [this, fence] { return fence <= CurrentSyncRequestFence(); };",
+      "        return sync_request_cv.wait_for(lck, std::chrono::seconds(2), settled);",
+      "    }",
+      ""
+     ]
+    },
+    {
+     "line": 439,
+     "remove": 0,
+     "insert": [
+      "bool GPU::DrainForSaveState() {",
+      "    return impl->DrainForSaveState();",
+      "}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/video_core/gpu.h",
+   "sha256_before": "16d41dc7c64f2c8ba586ce4ba7f78984d876de44b586521c4e2569db14346b2a",
+   "sha256_after": "10e7cc38cd0f9b5b6ea8da5964b7ea0285319a338343c6fe367735890703f13f",
+   "ops": [
+    {
+     "line": 174,
+     "remove": 0,
+     "insert": [
+      "    /// Save states: wait (up to 2 s) until the GPU thread has finished all queued work.",
+      "    bool DrainForSaveState();",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/video_core/host1x/host1x.h",
+   "sha256_before": "1c6681bdab79c0e6bb4a85c4cd65cfa99eed8c35e152061299baeeeea2cd455d",
+   "sha256_after": "4763bd3c9096e50219ae5ea507855ba784962346a55668bcf657d7ae8495ce9e",
+   "ops": [
+    {
+     "line": 9,
+     "remove": 0,
+     "insert": [
+      "#include <cstring>",
+      "#include <memory>",
+      "#include <vector>"
+     ]
+    },
+    {
+     "line": 196,
+     "remove": 0,
+     "insert": [
+      "",
+      "    /// Save states: registers of a running video device.",
+      "    void SaveStateDevice(s32 fd, std::vector<u8>& out) const {",
+      "        const auto it = devices.find(fd);",
+      "        if (it != devices.end()) {",
+      "            it->second->SaveStateRegs(out);",
+      "        }",
+      "    }",
+      "    void LoadStateDevice(s32 fd, const u8* data, std::size_t size) {",
+      "        const auto it = devices.find(fd);",
+      "        if (it != devices.end()) {",
+      "            it->second->LoadStateRegs(data, size);",
+      "        }",
+      "    }"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/video_core/host1x/nvdec.h",
+   "sha256_before": "dd6db45979baf4239412f10bd11c0511eff64565818df64d0b991816f5ba35b9",
+   "sha256_after": "d1f48b05473942dc70624c21af195895ff76d0a2caecbbcf9637133c4acafb8f",
+   "ops": [
+    {
+     "line": 9,
+     "remove": 0,
+     "insert": [
+      "#include <cstring>"
+     ]
+    },
+    {
+     "line": 38,
+     "remove": 0,
+     "insert": [
+      "    void SaveStateRegs(std::vector<u8>& out) const override {",
+      "        const auto* p = reinterpret_cast<const u8*>(std::addressof(regs));",
+      "        out.assign(p, p + sizeof(regs));",
+      "    }",
+      "    void LoadStateRegs(const u8* data, std::size_t size) override {",
+      "        if (size != sizeof(regs)) {",
+      "            return;",
+      "        }",
+      "        std::memcpy(static_cast<void*>(std::addressof(regs)), data, size);",
+      "        // The codec is chosen once at the start of a stream; set it up again.",
+      "        if (static_cast<u64>(regs.set_codec_id) != 0) {",
+      "            CreateDecoder(regs.set_codec_id);",
+      "        }",
+      "    }",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/video_core/host1x/syncpoint_manager.cpp",
+   "sha256_before": "c4a942e96a8bd3b11f95bc0fb513956ee97e6cde47702b61353b59f073200d40",
+   "sha256_after": "c031ecb878f1d83fbde1b0e9ce4f6a34564c44e3b292b900743d5785d6300aac",
+   "ops": [
+    {
+     "line": 7,
+     "remove": 0,
+     "insert": [
+      "#include <functional>",
+      "#include <vector>",
+      ""
+     ]
+    },
+    {
+     "line": 60,
+     "remove": 0,
+     "insert": [
+      "void SyncpointManager::SaveStateSet(u32 id, u32 value) {",
+      "    std::vector<std::function<void()>> ready;",
+      "    {",
+      "        std::scoped_lock lk(guard);",
+      "        syncpoints_guest[id].store(value, std::memory_order_release);",
+      "        syncpoints_host[id].store(value, std::memory_order_release);",
+      "        for (auto* storage : {&guest_action_storage[id], &host_action_storage[id]}) {",
+      "            for (auto it = storage->begin(); it != storage->end();) {",
+      "                if (it->expected_value <= value) {",
+      "                    ready.push_back(std::move(it->action));",
+      "                    it = storage->erase(it);",
+      "                } else {",
+      "                    ++it;",
+      "                }",
+      "            }",
+      "        }",
+      "    }",
+      "    for (auto& action : ready) {",
+      "        action();",
+      "    }",
+      "    wait_guest_cv.notify_all();",
+      "    wait_host_cv.notify_all();",
+      "}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/video_core/host1x/syncpoint_manager.h",
+   "sha256_before": "631d6f02f4d5e354fe4dc287a5a39df1cb1dc4f32b18480c74565cc86a23c803",
+   "sha256_after": "c67e0e984cfa850458b247f87c108810354a2affdb630f29efcd30b9ca63bfac",
+   "ops": [
+    {
+     "line": 29,
+     "remove": 0,
+     "insert": [
+      "    /// Save states: force a syncpoint to a value, running whatever waited for it.",
+      "    void SaveStateSet(u32 id, u32 value);",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/video_core/host1x/vic.h",
+   "sha256_before": "45b943e407e27760164a87f4597f4f6fc1136037d1ff3c7ceb1e5f5ad8f2021d",
+   "sha256_after": "3cf6d89354a237db061d63f18726e1e1103e03625d48b0266509455a7481c96b",
+   "ops": [
+    {
+     "line": 9,
+     "remove": 0,
+     "insert": [
+      "#include <cstring>",
+      "#include <vector>"
+     ]
+    },
+    {
+     "line": 615,
+     "remove": 0,
+     "insert": [
+      "    void SaveStateRegs(std::vector<u8>& out) const override {",
+      "        const auto* p = reinterpret_cast<const u8*>(std::addressof(regs));",
+      "        out.assign(p, p + sizeof(regs));",
+      "    }",
+      "    void LoadStateRegs(const u8* data, std::size_t size) override {",
+      "        if (size == sizeof(regs)) {",
+      "            std::memcpy(static_cast<void*>(std::addressof(regs)), data, size);",
+      "        }",
+      "    }",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/video_core/memory_manager.cpp",
+   "sha256_before": "f321352929a9836304fc2024703ef19f00e8709d058d32578ca71a61da3c1e5e",
+   "sha256_after": "9e84fda20ddf42dfa5baaa5cc87d9ddb624c3e78fa3035926585627128793d72",
+   "ops": [
+    {
+     "line": 214,
+     "remove": 0,
+     "insert": [
+      "void MemoryManager::SaveStateExport(std::vector<SaveStateRun>& out) const {",
+      "    const auto scan = [&](bool big) {",
+      "        const auto& table = big ? big_entries : entries;",
+      "        const u64 bits = big ? big_page_bits : page_bits;",
+      "        const u64 psize = 1ULL << bits;",
+      "        for (std::size_t w = 0; w < table.size(); ++w) {",
+      "            const u64 word = table[w];",
+      "            if (word == 0) {",
+      "                continue;",
+      "            }",
+      "            for (std::size_t sub_index = 0; sub_index < 32; ++sub_index) {",
+      "                const auto type = static_cast<EntryType>((word >> (2 * sub_index)) & 0x03ULL);",
+      "                if (type == EntryType::Free) {",
+      "                    continue;",
+      "                }",
+      "                const GPUVAddr addr = (static_cast<u64>(w) * 32 + sub_index) << bits;",
+      "                u64 dev = 0;",
+      "                u32 kind = 0;",
+      "                if (type == EntryType::Mapped) {",
+      "                    if (big) {",
+      "                        dev = static_cast<u64>(big_page_table_dev[PageEntryIndex<true>(addr)])",
+      "                              << cpu_page_bits;",
+      "                    } else {",
+      "                        dev = static_cast<u64>(page_table[PageEntryIndex<false>(addr)])",
+      "                              << cpu_page_bits;",
+      "                    }",
+      "                    kind = static_cast<u32>(kind_map.GetValueAt(addr));",
+      "                }",
+      "                if (!out.empty()) {",
+      "                    auto& last = out.back();",
+      "                    if (last.big == (big ? 1 : 0) && last.type == static_cast<u8>(type) &&",
+      "                        last.gpu_addr + last.size == addr && last.kind == kind &&",
+      "                        (type != EntryType::Mapped || last.dev_addr + last.size == dev)) {",
+      "                        last.size += psize;",
+      "                        continue;",
+      "                    }",
+      "                }",
+      "                out.push_back(SaveStateRun{addr, psize, dev, kind, static_cast<u8>(type),",
+      "                                           static_cast<u8>(big ? 1 : 0)});",
+      "            }",
+      "        }",
+      "    };",
+      "    scan(true);",
+      "    scan(false);",
+      "}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/video_core/memory_manager.h",
+   "sha256_before": "7001ac54f371848b88f0b9e5af1444bb366cb4ea2334fdc434a9bd255f358b01",
+   "sha256_after": "4a1e38c27fa4f6e4500747c90ccc27bcf7a19ac1a6ad893e3247cef73a63221b",
+   "ops": [
+    {
+     "line": 137,
+     "remove": 0,
+     "insert": [
+      "    /// Save states: a flat description of everything mapped in this address space.",
+      "    struct SaveStateRun {",
+      "        u64 gpu_addr;",
+      "        u64 size;",
+      "        u64 dev_addr;",
+      "        u32 kind;",
+      "        u8 type; // 1 = reserved (sparse), 2 = mapped",
+      "        u8 big;",
+      "    };",
+      "    void SaveStateExport(std::vector<SaveStateRun>& out) const;",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/video_core/renderer_vulkan/renderer_vulkan.cpp",
+   "sha256_before": "d0e131b5fc16ff1d6b338f08f5eafe3fd200f65441fa2b42b60335500675eeec",
+   "sha256_after": "3733a27b632724516c3dac3dfb9705c0ee9575848a486b94a69aa13af72eb2b1",
+   "ops": [
+    {
+     "line": 174,
+     "remove": 0,
+     "insert": [
+      "    rasterizer.DetachChannels();"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/video_core/renderer_vulkan/vk_rasterizer.cpp",
+   "sha256_before": "ecbbbd95fb85f7bba5898dd64c8c12a7e54fb24293bbb1b15cfb7b5e5cb9ce74",
+   "sha256_after": "efe4f805fa9ccb0c21ce38ebd2803653b8ac637d50a3bc504f35d4d3732e9565",
+   "ops": [
+    {
+     "line": 1873,
+     "remove": 0,
+     "insert": [
+      "void RasterizerVulkan::DetachChannels() {",
+      "    state_tracker.ForgetAllChannels();",
+      "}",
+      ""
+     ]
+    },
+    {
+     "line": 1874,
+     "remove": 0,
+     "insert": [
+      "    state_tracker.ForgetChannel(channel_id);"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/video_core/renderer_vulkan/vk_rasterizer.h",
+   "sha256_before": "5825085a67d0dc5ba58ece57bfa1c4f7fe53d577d43a21ff43efefb03979c33b",
+   "sha256_after": "b72c0d5620df59d35936d581d78ed8e442cbfd00bba9e88aedd70d70b8b416c9",
+   "ops": [
+    {
+     "line": 140,
+     "remove": 0,
+     "insert": [
+      "",
+      "    /// Shutdown: the GPU frees its channels before the renderer, so stop referring to them.",
+      "    void DetachChannels();"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/video_core/renderer_vulkan/vk_state_tracker.cpp",
+   "sha256_before": "eeee12784b79017d8d6fd502c6606c5a8f3f7f6b8bf2795ef482a4f42a4c9f92",
+   "sha256_after": "bb8c1428ceab05f4c463bc677b8952c1c922bb3b16e93b51b0b407e3570afadb",
+   "ops": [
+    {
+     "line": 262,
+     "remove": 0,
+     "insert": [
+      "    bound_channel_id = channel_state.bind_id;"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/video_core/renderer_vulkan/vk_state_tracker.h",
+   "sha256_before": "31e5e22eeffa74c5c79d9484dbdfdb6019f60d8e3cb4be57308891d365bdd053",
+   "sha256_after": "c57bd4c3c8fd27544bb65d4e4cb7bd1b77d20ca56835c0898b5009bfeaf99945",
+   "ops": [
+    {
+     "line": 293,
+     "remove": 0,
+     "insert": [
+      "    /// Stops pointing at a channel that is being released (its engines are about to be freed).",
+      "    void ForgetChannel(s32 channel_id) {",
+      "        if (channel_id == bound_channel_id) {",
+      "            flags = &default_flags;",
+      "            bound_channel_id = -1;",
+      "        }",
+      "    }",
+      ""
+     ]
+    },
+    {
+     "line": 295,
+     "remove": 0,
+     "insert": [
+      "    /// Stops pointing at any channel (used at shutdown, when channels may already be freed).",
+      "    void ForgetAllChannels() {",
+      "        flags = &default_flags;",
+      "        bound_channel_id = -1;",
+      "    }",
+      ""
+     ]
+    },
+    {
+     "line": 311,
+     "remove": 0,
+     "insert": [
+      "    s32 bound_channel_id = -1;"
+     ]
+    }
+   ]
+  },
+  {
+   "path": "src/yuzu/main_window.cpp",
+   "sha256_before": "608a7024c05a5318647c5bc07a60b4ffae349c3e86fd29f893e5d798263f9e24",
+   "sha256_after": "04e01629692cba109948cf7472bb576ad08da29c8bd0e11b8b5f4dc30b916869",
+   "ops": [
+    {
+     "line": 60,
+     "remove": 0,
+     "insert": [
+      "#include <QCoreApplication>",
+      "#include <QDateTime>",
+      "#include <QThread>"
+     ]
+    },
+    {
+     "line": 128,
+     "remove": 0,
+     "insert": [
+      "#include \"core/hle/kernel/k_save_state.h\"",
+      "#include \"core/savestate_hooks.h\""
+     ]
+    },
+    {
+     "line": 1440,
+     "remove": 0,
+     "insert": [
+      "    // Experimental save states: one F5/F7 file slot per title and executable build.",
+      "    {",
+      "        // Floating in-game OSD toast (works in both windowed and fullscreen, never steals focus).",
+      "        auto* osd_label = new QLabel(nullptr);",
+      "        osd_label->setAttribute(Qt::WA_TranslucentBackground);",
+      "        osd_label->setAttribute(Qt::WA_ShowWithoutActivating);",
+      "        osd_label->setAttribute(Qt::WA_TransparentForMouseEvents);",
+      "        osd_label->setWindowFlags(Qt::FramelessWindowHint | Qt::Tool |",
+      "                                  Qt::WindowDoesNotAcceptFocus | Qt::WindowStaysOnTopHint);",
+      "        osd_label->hide();",
+      "        auto* osd_hide_timer = new QTimer(this);",
+      "        osd_hide_timer->setSingleShot(true);",
+      "        connect(osd_hide_timer, &QTimer::timeout, osd_label, &QWidget::hide);",
+      "        connect(this, &QObject::destroyed, osd_label, &QObject::deleteLater);",
+      "",
+      "        const auto show_state_osd = [this, osd_label, osd_hide_timer](",
+      "                                        const QString& text, int duration_ms = 3000,",
+      "                                        bool warn = false) {",
+      "            const QString bg =",
+      "                warn ? QStringLiteral(\"rgba(55, 28, 12, 225)\")",
+      "                     : QStringLiteral(\"rgba(18, 22, 30, 220)\");",
+      "            const QString border =",
+      "                warn ? QStringLiteral(\"rgba(255, 178, 72, 210)\")",
+      "                     : QStringLiteral(\"rgba(255, 255, 255, 75)\");",
+      "            const QString fg =",
+      "                warn ? QStringLiteral(\"#FFE4B5\") : QStringLiteral(\"#FFFFFF\");",
+      "            osd_label->setStyleSheet(",
+      "                QStringLiteral(\"QLabel { background-color: %1; color: %2; \"",
+      "                               \"border: 1px solid %3; border-radius: 8px; \"",
+      "                               \"padding: 8px 14px; font-size: 15px; font-weight: 600; }\")",
+      "                    .arg(bg, fg, border));",
+      "            osd_label->setText(text);",
+      "            osd_label->adjustSize();",
+      "            QWidget* const anchor =",
+      "                (render_window && render_window->isVisible()) ? static_cast<QWidget*>(render_window)",
+      "                                                              : static_cast<QWidget*>(this);",
+      "            const QPoint top_left = anchor->mapToGlobal(QPoint(0, 0));",
+      "            const int x = top_left.x() + 24;",
+      "            const int y = top_left.y() + anchor->height() - osd_label->height() - 28;",
+      "            osd_label->move(x, y);",
+      "            osd_label->show();",
+      "            osd_label->raise();",
+      "            osd_hide_timer->start(duration_ms);",
+      "        };",
+      "",
+      "        // Keep the UI thread responsive during compression. A queued capture can",
+      "        // still fail on flush, replacement, or verification of the destination.",
+      "        auto* save_result_timer = new QTimer(this);",
+      "        connect(save_result_timer, &QTimer::timeout, this,",
+      "                [this, save_result_timer, show_state_osd] {",
+      "            using Status = Kernel::SaveStateAccess::FileWriteStatus;",
+      "            const auto status = Kernel::SaveStateAccess::GetFileWriteStatus();",
+      "            if (status == Status::Writing) {",
+      "                return;",
+      "            }",
+      "            save_result_timer->stop();",
+      "            if (status == Status::Conflict) {",
+      "                statusBar()->showMessage(tr(\"Save failed. The file changed. F7 restores your checkpoint from memory.\"));",
+      "                show_state_osd(tr(\"Save state failed\"), 4000, true);",
+      "            } else if (status == Status::Failed) {",
+      "                statusBar()->showMessage(tr(\"Save failed. The checkpoint is in memory. Press F5 to retry.\"));",
+      "                show_state_osd(tr(\"Save state failed\"), 4000, true);",
+      "            } else if (status == Status::Saved) {",
+      "                const bool retried = save_result_timer->property(\"retrying\").toBool();",
+      "                statusBar()->showMessage(retried ? tr(\"Previous checkpoint saved. Press F5 to save the current position.\")",
+      "                                                 : tr(\"Checkpoint saved to disk.\"), 10000);",
+      "                show_state_osd(tr(\"Save state saved\"), 3000, false);",
+      "            }",
+      "        });",
+      "",
+      "        // action: 0 = save, 1 = load, 2 = save to file, 3 = load from file",
+      "        const auto do_state_action = [this, save_result_timer, show_state_osd](int action) -> QString {",
+      "            const bool load = action == 1 || action == 3;",
+      "            if (!emulation_running || !emu_thread || QtCommon::system->IsShuttingDown()) {",
+      "                return QStringLiteral(\"no game running\");",
+      "            }",
+      "            std::string state_path;",
+      "            if (action == 2 || action == 3) {",
+      "                auto* const app = QtCommon::system->Kernel().ApplicationProcess();",
+      "                const std::string app_dir = QCoreApplication::applicationDirPath().toStdString();",
+      "                const u64 program_id = app ? app->GetProgramId() : 0;",
+      "                state_path = Kernel::SaveStateAccess::SlotPath(app_dir, program_id, !load);",
+      "                if (state_path.empty()) {",
+      "                    const bool older =",
+      "                        load && Kernel::SaveStateAccess::HasOlderBuildSlot(app_dir, program_id);",
+      "                    const auto osd_msg =",
+      "                        !load ? tr(\"Save state failed\")",
+      "                              : (older ? tr(\"New version — old save state cannot be loaded\")",
+      "                                       : tr(\"No save state found\"));",
+      "                    const auto msg = load ? QStringLiteral(\"Load FAILED (no usable slot for this game and build)\")",
+      "                                          : QStringLiteral(\"Save FAILED (cannot prepare game slot)\");",
+      "                    statusBar()->showMessage(msg, 10000);",
+      "                    show_state_osd(osd_msg, older ? 5000 : 3500, true);",
+      "                    return msg;",
+      "                }",
+      "            }",
+      "            const bool was_running = emu_thread->IsRunning();",
+      "            const qint64 action_start_ms = QDateTime::currentMSecsSinceEpoch();",
+      "            std::string state_message;",
+      "            bool ok = false;",
+      "            bool retrying = false;",
+      "            // A state can only be captured or loaded while no game thread is in the middle of a",
+      "            // system call, so let the game run for a moment and try again when it is \"busy\".",
+      "            for (int attempt = 0; attempt < 300; ++attempt) {",
+      "                if (emu_thread->IsRunning()) {",
+      "                    emu_thread->SetRunning(false);",
+      "                }",
+      "                state_message.clear();",
+      "                // A paused action must never advance the game to clear a busy thread.",
+      "                const bool last_attempt = !was_running || attempt == 299;",
+      "                // Cheap check first; the run time between attempts varies so that it does not",
+      "                // stay in step with the game's frame loop.",
+      "                if (!last_attempt &&",
+      "                    Kernel::SaveStateAccess::Busy(*QtCommon::system, state_message)) {",
+      "                    emu_thread->SetRunning(true);",
+      "                    QThread::msleep(static_cast<unsigned long>(2 + (attempt * 7) % 23));",
+      "                    continue;",
+      "                }",
+      "                state_message.clear();",
+      "                if (action == 0) {",
+      "                    ok = Kernel::SaveStateAccess::Save(*QtCommon::system, state_message,",
+      "                                                       true);",
+      "                } else if (action == 1) {",
+      "                    ok = Kernel::SaveStateAccess::Load(*QtCommon::system, state_message);",
+      "                } else if (action == 2) {",
+      "                    ok = Kernel::SaveStateAccess::SaveToFile(*QtCommon::system, state_path,",
+      "                                                             state_message, &retrying);",
+      "                } else {",
+      "                    ok = Kernel::SaveStateAccess::LoadFromFile(*QtCommon::system, state_path,",
+      "                                                               state_message);",
+      "                }",
+      "                if (ok || last_attempt || state_message.rfind(\"busy:\", 0) != 0) {",
+      "                    if (attempt > 0) {",
+      "                        state_message += \" (after \" + std::to_string(attempt) + \" retries)\";",
+      "                    }",
+      "                    state_message += \", total \" +",
+      "                                     std::to_string(QDateTime::currentMSecsSinceEpoch() -",
+      "                                                    action_start_ms) +",
+      "                                     \" ms\";",
+      "                    if (const s64 waited = Kernel::SaveStateAccess::TakeWriterWaitMs();",
+      "                        waited > 0) {",
+      "                        state_message += \" (\" + std::to_string(waited) +",
+      "                                         \" ms of it waiting for the previous file write)\";",
+      "                    }",
+      "                    break;",
+      "                }",
+      "                emu_thread->SetRunning(true);",
+      "                QThread::msleep(8);",
+      "            }",
+      "            if (was_running) {",
+      "                if (!emu_thread->IsRunning()) {",
+      "                    emu_thread->SetRunning(true);",
+      "                }",
+      "            } else if (emu_thread->IsRunning()) {",
+      "                emu_thread->SetRunning(false);",
+      "            }",
+      "            const QString text = QStringLiteral(\"%1 state%4 %2: %3\")",
+      "                                     .arg(load ? QStringLiteral(\"Load\") : QStringLiteral(\"Save\"),",
+      "                                          ok ? QStringLiteral(\"OK\") : QStringLiteral(\"FAILED\"),",
+      "                                          QString::fromStdString(state_message),",
+      "                                          action >= 2 ? QStringLiteral(\" (file)\") : QString());",
+      "            if (action == 2) {",
+      "                save_result_timer->stop();",
+      "                if (ok || retrying) {",
+      "                    const auto pending = retrying ? tr(\"Retrying the previous checkpoint...\")",
+      "                                                  : tr(\"Writing checkpoint to disk...\");",
+      "                    statusBar()->showMessage(pending);",
+      "                    show_state_osd(tr(\"Saving state...\"), 2000, false);",
+      "                    save_result_timer->setProperty(\"retrying\", retrying);",
+      "                    save_result_timer->start(150);",
+      "                    return pending;",
+      "                }",
+      "                const bool video_err = state_message.find(\"video\") != std::string::npos;",
+      "                show_state_osd(video_err ? tr(\"Cannot save during video\") : tr(\"Save state failed\"),",
+      "                               4000, true);",
+      "            }",
+      "            if (ok && load) {",
+      "                using Status = Kernel::SaveStateAccess::FileWriteStatus;",
+      "                const auto status = Kernel::SaveStateAccess::GetFileWriteStatus();",
+      "                if (status == Status::Conflict || status == Status::Failed) {",
+      "                    const auto recovered = status == Status::Conflict",
+      "                        ? tr(\"Loaded from memory. The save file changed. Save in game before closing.\")",
+      "                        : tr(\"Loaded the checkpoint from memory. Press F5 to retry saving it.\");",
+      "                    statusBar()->showMessage(recovered);",
+      "                    show_state_osd(tr(\"Save state loaded\"), 3000, false);",
+      "                    return recovered;",
+      "                }",
+      "                show_state_osd(tr(\"Save state loaded\"), 3000, false);",
+      "            } else if (!ok && load) {",
+      "                show_state_osd(tr(\"Save state failed to load\"), 4000, true);",
+      "            }",
+      "            statusBar()->showMessage(text, 10000);",
+      "            return text;",
+      "        };",
+      "        // F5 also writes the state to a file so it survives closing the emulator.",
+      "        const auto hotkey_save = [do_state_action]() -> QString {",
+      "            // Never report a RAM-only fallback as a durable F5 save.",
+      "            return do_state_action(2);",
+      "        };",
+      "        // F7 uses the state held in memory when there is one from this session, otherwise the",
+      "        // state file (also once a file was loaded in this run, as the file path rebuilds the",
+      "        // graphics and audio side as well).",
+      "        const auto hotkey_load = [do_state_action]() -> QString {",
+      "            // (A state saved with F5 also holds what the file holds; it is loaded the same way",
+      "            // as the file, from memory, which also puts the display buffers and other host-side",
+      "            // parts back. Without that the game can end up pacing its frames more slowly.)",
+      "            const bool in_memory = Kernel::SaveStateAccess::SnapshotKind() == 1 &&",
+      "                                   !Kernel::SaveStateAccess::HoldsFileState() &&",
+      "                                   !Core::SaveStateHooks::LoadedFromFile();",
+      "            return do_state_action(in_memory ? 1 : 3);",
+      "        };",
+      "        auto* save_state_shortcut = new QShortcut(QKeySequence(Qt::Key_F5), this);",
+      "        save_state_shortcut->setContext(Qt::ApplicationShortcut);",
+      "        connect(save_state_shortcut, &QShortcut::activated, this, [hotkey_save] { hotkey_save(); });",
+      "        auto* load_state_shortcut = new QShortcut(QKeySequence(Qt::Key_F7), this);",
+      "        load_state_shortcut->setContext(Qt::ApplicationShortcut);",
+      "        connect(load_state_shortcut, &QShortcut::activated, this, [hotkey_load] { hotkey_load(); });",
+      "",
+      "        // Automatic load-state on game boot: as soon as a newly launched game finishes its initial",
+      "        // graphics/service setup and has a saved slot for this build, restore it automatically",
+      "        // (hold Shift during boot to skip).",
+      "        struct AutoLoadState {",
+      "            Kernel::KProcess* app{};",
+      "            bool done{};",
+      "            bool older_version_notice{};",
+      "            qint64 ready_since_ms{};",
+      "        };",
+      "        auto auto_load = std::make_shared<AutoLoadState>();",
+      "        auto* auto_load_timer = new QTimer(this);",
+      "        connect(auto_load_timer, &QTimer::timeout, this,",
+      "                [this, auto_load, hotkey_load, show_state_osd] {",
+      "            if (!emulation_running || !emu_thread || !emu_thread->IsRunning() ||",
+      "                !QtCommon::system || !QtCommon::system->IsPoweredOn()) {",
+      "                auto_load->app = nullptr;",
+      "                auto_load->done = false;",
+      "                auto_load->older_version_notice = false;",
+      "                auto_load->ready_since_ms = 0;",
+      "                return;",
+      "            }",
+      "            auto* const app = QtCommon::system->Kernel().ApplicationProcess();",
+      "            if (app == nullptr) {",
+      "                return;",
+      "            }",
+      "            if (app != auto_load->app) {",
+      "                auto_load->app = app;",
+      "                auto_load->done = false;",
+      "                auto_load->older_version_notice = false;",
+      "                auto_load->ready_since_ms = 0;",
+      "                const std::string app_dir = QCoreApplication::applicationDirPath().toStdString();",
+      "                const u64 program_id = app->GetProgramId();",
+      "                const std::string slot = Kernel::SaveStateAccess::SlotPath(app_dir, program_id, false);",
+      "                if (slot.empty()) {",
+      "                    if (Kernel::SaveStateAccess::HasOlderBuildSlot(app_dir, program_id)) {",
+      "                        auto_load->older_version_notice = true;",
+      "                    } else {",
+      "                        auto_load->done = true;",
+      "                        return;",
+      "                    }",
+      "                }",
+      "            }",
+      "            if (auto_load->done) {",
+      "                return;",
+      "            }",
+      "            if (auto_load->older_version_notice) {",
+      "                if (Core::SaveStateHooks::RegisteredCount() < 8) {",
+      "                    return;",
+      "                }",
+      "                auto_load->done = true;",
+      "                show_state_osd(tr(\"New version — old save state cannot be loaded\"), 5500, true);",
+      "                LOG_INFO(Frontend, \"SaveState: older build slot exists; skipping auto-load\");",
+      "                return;",
+      "            }",
+      "            if (QApplication::queryKeyboardModifiers() & Qt::ShiftModifier) {",
+      "                auto_load->done = true;",
+      "                show_state_osd(tr(\"Auto-load skipped\"), 2500, false);",
+      "                LOG_INFO(Frontend, \"SaveState: auto-load on boot skipped (Shift held)\");",
+      "                return;",
+      "            }",
+      "            if (QtCommon::system->GPU().ShaderNotify().ShadersBuilding() > 0 ||",
+      "                Core::SaveStateHooks::RegisteredCount() < 8) {",
+      "                auto_load->ready_since_ms = 0;",
+      "                return;",
+      "            }",
+      "            const qint64 now = QDateTime::currentMSecsSinceEpoch();",
+      "            if (auto_load->ready_since_ms == 0) {",
+      "                auto_load->ready_since_ms = now;",
+      "                return;",
+      "            }",
+      "            if (now - auto_load->ready_since_ms < 2500) {",
+      "                return;",
+      "            }",
+      "            auto_load->done = true;",
+      "            const QString result = hotkey_load();",
+      "            LOG_INFO(Frontend, \"SaveState: auto-load on boot -> {}\", result.toStdString());",
+      "        });",
+      "        auto_load_timer->start(500);",
+      "    }",
+      ""
+     ]
+    },
+    {
+     "line": 1899,
+     "remove": 0,
+     "insert": [
+      "static bool CanLeaveSavedSession(MainWindow& window) {",
+      "    const auto failure = Kernel::SaveStateAccess::FinishFileWrite();",
+      "    if (failure.empty()) {",
+      "        return true;",
+      "    }",
+      "    if (Kernel::SaveStateAccess::GetFileWriteStatus() ==",
+      "        Kernel::SaveStateAccess::FileWriteStatus::Conflict) {",
+      "        window.statusBar()->showMessage(QObject::tr(",
+      "            \"The file changed. The game is still open. F7 restores your checkpoint from memory.\"));",
+      "        return false;",
+      "    }",
+      "    window.statusBar()->showMessage(",
+      "        QObject::tr(\"Save failed (%1). The game is still open. Press F5 to retry.\")",
+      "            .arg(QString::fromStdString(failure)));",
+      "    return false;",
+      "}",
+      ""
+     ]
+    },
+    {
+     "line": 1902,
+     "remove": 0,
+     "insert": [
+      "        if (!CanLeaveSavedSession(*this)) {",
+      "            return false;",
+      "        }"
+     ]
+    },
+    {
+     "line": 2052,
+     "remove": 0,
+     "insert": [
+      "    if (emu_thread && !CanLeaveSavedSession(*this)) {",
+      "        return;",
+      "    }"
+     ]
+    },
+    {
+     "line": 2343,
+     "remove": 0,
+     "insert": [
+      "    // Auto-save to the default slot before shutting down (same slot as F5/F7).",
+      "    // Safe on title screens/cutscenes: SaveToFile refuses during active video without touching any",
+      "    // existing slot file, and bounded retries ensure quitting never hangs.",
+      "    if (emu_thread && QtCommon::system && QtCommon::system->IsPoweredOn()) {",
+      "        if (auto* const app = QtCommon::system->Kernel().ApplicationProcess(); app != nullptr) {",
+      "            const std::string state_path = Kernel::SaveStateAccess::SlotPath(",
+      "                QCoreApplication::applicationDirPath().toStdString(), app->GetProgramId(), true);",
+      "            if (!state_path.empty()) {",
+      "                const bool was_running = emu_thread->IsRunning();",
+      "                std::string state_message;",
+      "                bool ok = false;",
+      "                bool retrying = false;",
+      "                for (int attempt = 0; attempt < 40; ++attempt) {",
+      "                    if (emu_thread->IsRunning()) {",
+      "                        emu_thread->SetRunning(false);",
+      "                    }",
+      "                    state_message.clear();",
+      "                    const bool last_attempt = !was_running || attempt == 39;",
+      "                    if (!last_attempt &&",
+      "                        Kernel::SaveStateAccess::Busy(*QtCommon::system, state_message)) {",
+      "                        emu_thread->SetRunning(true);",
+      "                        QThread::msleep(static_cast<unsigned long>(2 + (attempt * 7) % 23));",
+      "                        continue;",
+      "                    }",
+      "                    state_message.clear();",
+      "                    ok = Kernel::SaveStateAccess::SaveToFile(*QtCommon::system, state_path,",
+      "                                                             state_message, &retrying);",
+      "                    if (ok || last_attempt || state_message.rfind(\"busy:\", 0) != 0) {",
+      "                        break;",
+      "                    }",
+      "                    emu_thread->SetRunning(true);",
+      "                    QThread::msleep(8);",
+      "                }",
+      "                if (ok || retrying) {",
+      "                    const std::string write_err = Kernel::SaveStateAccess::FinishFileWrite();",
+      "                    if (write_err.empty()) {",
+      "                        LOG_INFO(Frontend, \"SaveState: auto-saved on quit to {}\", state_path);",
+      "                    } else {",
+      "                        LOG_WARNING(Frontend, \"SaveState: auto-save on quit failed: {}\",",
+      "                                    write_err);",
+      "                    }",
+      "                } else {",
+      "                    LOG_INFO(Frontend, \"SaveState: auto-save on quit skipped: {}\", state_message);",
+      "                }",
+      "            }",
+      "        }",
+      "    }",
+      ""
+     ]
+    },
+    {
+     "line": 3163,
+     "remove": 0,
+     "insert": [
+      "        if (!CanLeaveSavedSession(*this)) {",
+      "            return;",
+      "        }"
+     ]
+    },
+    {
+     "line": 3190,
+     "remove": 0,
+     "insert": [
+      "        if (!CanLeaveSavedSession(*this)) {",
+      "            return;",
+      "        }"
+     ]
+    },
+    {
+     "line": 3235,
+     "remove": 0,
+     "insert": [
+      "    if (emu_thread && !CanLeaveSavedSession(*this)) {",
+      "        return;",
+      "    }"
+     ]
+    },
+    {
+     "line": 3244,
+     "remove": 0,
+     "insert": [
+      "    if (emu_thread && !CanLeaveSavedSession(*this)) {",
+      "        return;",
+      "    }"
+     ]
+    },
+    {
+     "line": 4657,
+     "remove": 0,
+     "insert": [
+      "    if (emu_thread && !CanLeaveSavedSession(*this)) {",
+      "        // A persistent write failure must still allow the user to leave explicitly.",
+      "        const bool changed = Kernel::SaveStateAccess::GetFileWriteStatus() ==",
+      "                             Kernel::SaveStateAccess::FileWriteStatus::Conflict;",
+      "        const auto prompt = changed",
+      "            ? tr(\"The save file changed. Close without the checkpoint in memory? \"",
+      "                 \"Choose No to keep playing and restore it with F7.\")",
+      "            : tr(\"Eden could not save this checkpoint. Close without it? \"",
+      "                 \"Choose No to keep playing and retry with F5.\");",
+      "        if (!isVisible() || !question(this, tr(\"Unsaved checkpoint\"), prompt,",
+      "                                      QMessageBox::Yes | QMessageBox::No, QMessageBox::No)) {",
+      "            event->setAccepted(false);",
+      "            return;",
+      "        }",
+      "    }"
+     ]
+    }
+   ]
+  }
+ ]
+}
